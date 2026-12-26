@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nim</title>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="rede.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 30%,#6b4a22,#2a1b0a);color:#fff;font-family:sans-serif;text-align:center}
+#app{padding:10px}
+h2,h3{margin:8px}
+input{font-size:22px;padding:12px;border-radius:30px;border:0;text-align:center}
+button{font-size:19px;font-weight:bold;padding:13px 22px;margin:6px;border:0;border-radius:30px;background:#f5c01e;color:#2a1b0a}
+button:disabled{opacity:.5}
+#qr{display:inline-block;background:#fff;padding:14px;border-radius:14px}
+.fila{display:flex;justify-content:center;gap:var(--vao);margin:var(--entre) 0}
+.palito{position:relative;width:var(--l);height:var(--a);border-radius:4px;background:linear-gradient(90deg,#f1d9a4,#c99b55);box-shadow:3px 4px 6px #0007}
+.palito:before{content:'';position:absolute;top:-4px;left:-2px;right:-2px;height:24%;border-radius:50%;background:radial-gradient(circle at 40% 35%,#ff6b5e,#a3150d)}
+.palito.fora{opacity:.12;box-shadow:none}
+.tv{--l:1.6vw;--a:13vh;--vao:4vw;--entre:2.6vh}
+.nomes{display:flex;justify-content:center;gap:4vw;font-size:2.4vw}
+.nomes div{padding:8px 24px;border-radius:14px;background:#0006;border:3px solid transparent}
+.nomes div.vez{border-color:#ffd34d}
+/* celular: tudo em uma tela */
+body.cel{height:100vh;height:100dvh;min-height:0;overflow:hidden}
+.cel #app{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.cel .mesa{--l:12px;--a:min(72px,11vh);--vao:6px;--entre:min(16px,2vh);width:100%}
+.cel .palito{padding:0;margin:0;border:0}
+.cel .fila .toque{padding:0 8px;cursor:pointer}
+.cel .palito.sel{outline:3px solid #fff;transform:translateY(-6px)}
+.cel p{margin:2px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const PREFIXO='salaojv-n-',INICIO=[1,3,5,7];
+const app=document.getElementById('app');
+const esc=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ler=k=>{try{return JSON.parse(localStorage.getItem(k));}catch(e){return null;}};
+const gravar=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}};
+
+/* ===== REGRAS: quem pega o último palito perde ===== */
+function novoJogo(vez){return {filas:INICIO.slice(),vez:vez||0,venceu:null,msg:''};}
+function jogar(g,p,fila,qtd){
+  if(g.venceu!==null)return 'A partida já acabou';
+  if(g.vez!==p)return 'Não é sua vez';
+  if(!Number.isInteger(qtd)||qtd<1||!(qtd<=g.filas[fila]))return 'Jogada inválida';
+  g.filas[fila]-=qtd;
+  if(g.filas.every(n=>!n))g.venceu=1-p;else g.vez=1-p;
+  return '';
+}
+
+/* ===== ROBÔ ===== */
+function robo(filas,dificil){
+  const todas=[];
+  filas.forEach((n,f)=>{for(let q=1;q<=n;q++)todas.push({f:f,q:q});});
+  const sobra=m=>filas.map((n,f)=>f===m.f?n-m.q:n);
+  const boa=m=>{
+    const r=sobra(m);
+    if(r.some(n=>n>1))return r.reduce((a,n)=>a^n,0)===0;
+    return r.filter(n=>n===1).length%2===1;     // no fim, deixar número ímpar de palitos sozinhos
+  };
+  const sorteia=l=>l[Math.floor(Math.random()*l.length)];
+  const boas=todas.filter(boa);
+  if(boas.length&&(dificil||Math.random()<.35))return sorteia(boas);
+  const vivas=todas.filter(m=>sobra(m).some(n=>n));   // não pega o último se puder evitar
+  if(!vivas.length)return todas[0];
+  const curtas=vivas.filter(m=>m.q<=2);
+  return sorteia(curtas.length?curtas:vivas);
+}
+
+/* ===== TELAS ===== */
+function palitos(filas,extra){
+  return filas.map((n,f)=>'<div class="fila">'+Array.from({length:INICIO[f]},(_,i)=>extra(f,i,n)).join('')+'</div>').join('');
+}
+
+/* ===== TV (anfitrião) ===== */
+function tv(){
+  app.innerHTML='<h2>Nim</h2><p>Na sua vez, tire quantos palitos quiser de uma só fileira.<br>Quem pegar o último perde.</p><button id="b">Abrir sala</button>';
+  const b=document.getElementById('b');b.focus();b.onclick=abrirSala;
+}
+function abrirSala(){
+  const cod=Math.random().toString(36).slice(2,6).toUpperCase();
+  const url=location.href.split('?')[0]+'?sala='+cod;
+  const jog=[],conns=[];
+  let g=null,inicio=0,dificil=false,pensando=null;
+  app.innerHTML='<h2>Nim · Sala '+cod+'</h2><div id="qr"></div><p>'+esc(url)+'</p><p id="quem">Jogadores: aguardando...</p>';
+  if(window.QRCode)new QRCode(document.getElementById('qr'),{text:url,width:260,height:260});
+  const peer=new Peer(PREFIXO+cod);
+  peer.on('open',()=>{if(window.parent!==window)parent.postMessage({sala:url},location.origin);});
+  peer.on('error',()=>{document.getElementById('quem')&&(document.getElementById('quem').textContent='Sem conexão com o servidor. Confira a internet.');});
+  peer.on('connection',c=>{
+    c.on('data',m=>{
+      let p=jog.findIndex(j=>j.id===m.id);
+      if(m.t==='entrar'){
+        if(p<0&&jog.length<2){jog.push({id:m.id,nome:String(m.nome).slice(0,12)});p=jog.length-1;}
+        if(p<0){c.send({erro:'Sala cheia'});return;}
+        conns[p]=c;
+        if(g)enviar();
+        else if(jog.length===2)comecar();
+        else{document.getElementById('quem').textContent=jog[0].nome+' entrou. Falta 1.';c.send({espera:true,eu:p});}
+        return;
+      }
+      p=conns.indexOf(c);
+      if(p<0)return;
+      if(m.t==='bot'){
+        if(p===0&&!g&&jog.length===1){
+          dificil=!!m.dificil;
+          jog.push({id:'bot',nome:'Robô',bot:true});
+          inicio=dificil?1:0;   // no difícil o robô abre: quem joga perfeito ainda consegue vencer
+          comecar();
+        }
+      }else if(!g)return;
+      else if(m.t==='tirar'){
+        const erro=jogar(g,p,m.fila,m.qtd);
+        if(erro){c.send(visao(p,erro));return;}
+        g.msg=jog[p].nome+' tirou '+m.qtd+' da fileira '+(m.fila+1);
+        enviar();
+      }else if(m.t==='nova'&&g.venceu!==null){
+        if(!jog[1].bot)inicio=1-inicio;
+        comecar();
+      }
+    });
+  });
+  const visao=(p,erro)=>({eu:p,nomes:jog.map(j=>j.nome),filas:g.filas,vez:g.vez,venceu:g.venceu,msg:g.msg,erro:erro||''});
+  function comecar(){g=novoJogo(inicio);enviar();}
+  function enviar(){
+    app.innerHTML='<h2>'+(g.venceu!==null?'🏆 '+esc(jog[g.venceu].nome)+' venceu!':'Vez de '+esc(jog[g.vez].nome))+'</h2>'
+      +'<div class="nomes">'+jog.map((j,p)=>'<div class="'+(g.venceu===null&&g.vez===p?'vez':'')+'">'+esc(j.nome)+'</div>').join('')+'</div>'
+      +'<div class="tv">'+palitos(g.filas,(f,i,n)=>'<span class="palito'+(i<n?'':' fora')+'"></span>')+'</div>'
+      +'<p>'+esc(g.msg||'Quem pegar o último perde')+'</p>';
+    conns.forEach((c,p)=>{if(c&&c.open)c.send(visao(p));});
+    if(!pensando&&g.venceu===null&&jog[g.vez].bot){
+      pensando=setTimeout(()=>{
+        pensando=null;
+        const m=robo(g.filas,dificil),p=g.vez;
+        jogar(g,p,m.f,m.q);g.msg='Robô tirou '+m.q+' da fileira '+(m.f+1);
+        enviar();
+      },1600);
+    }
+  }
+}
+
+/* ===== CELULAR ===== */
+function celular(cod){
+  const eu=ler('eu')||{id:Math.random().toString(36).slice(2),nome:''};
+  let conn,v=null,sel=null,esperando=false;
+  document.body.classList.add('cel');
+  app.innerHTML='<h2>Sala '+esc(cod)+'</h2><input id="n" maxlength="12" placeholder="Seu nome" value="'+esc(eu.nome)+'"><button id="e">Entrar</button>';
+  document.getElementById('e').onclick=function(){
+    eu.nome=document.getElementById('n').value.trim()||'Jogador';
+    gravar('eu',eu);this.disabled=true;conectar();
+  };
+  if(window.parent!==window&&eu.nome)document.getElementById('e').click();
+  function conectar(){
+    const peer=new Peer();
+    let caiu=false;
+    const cair=()=>{if(caiu)return;caiu=true;app.innerHTML='<p>Reconectando...</p>';peer.destroy();setTimeout(conectar,3000);};
+    peer.on('error',cair);
+    peer.on('open',()=>{
+      conn=peer.connect(PREFIXO+cod);
+      conn.on('open',()=>conn.send({t:'entrar',id:eu.id,nome:eu.nome}));
+      conn.on('data',m=>{v=m;sel=null;tela();});
+      conn.on('close',cair);
+    });
+  }
+  function tela(){
+    if(!v.filas){
+      if(v.erro||v.eu!==0){app.innerHTML='<h2>'+esc(v.erro||'Aguardando o outro jogador...')+'</h2>';return;}
+      app.innerHTML=(esperando?'<h2>Aguardando o outro jogador...</h2>':'<h2>Você entrou!</h2>')
+        +'<button id="facil">🤖 Robô fácil</button><button id="duro">🤖 Robô difícil</button>'+(esperando?'':'<button id="esp">⏳ Esperar outro jogador</button>');
+      [['facil',false],['duro',true]].forEach(o=>{document.getElementById(o[0]).onclick=function(){this.disabled=true;conn.send({t:'bot',dificil:o[1]});};});
+      const esp=document.getElementById('esp');
+      if(esp)esp.onclick=()=>{esperando=true;tela();};
+      return;
+    }
+    const minha=v.venceu===null&&v.vez===v.eu;
+    let h='<h2>'+(v.venceu!==null?(v.venceu===v.eu?'🏆 Você venceu!':'Você perdeu'):minha?'Sua vez!':'Vez de '+esc(v.nomes[v.vez]))+'</h2>';
+    h+='<p>'+esc(v.erro||v.msg||'Quem pegar o último perde')+'</p>';
+    h+='<div class="mesa">'+palitos(v.filas,(f,i,n)=>{
+      const some=sel&&sel.f===f&&i>=n-sel.q&&i<n;
+      return '<span class="'+(i<n&&minha?'toque':'')+'" data-f="'+f+'" data-i="'+i+'"><div class="palito'+(i<n?'':' fora')+(some?' sel':'')+'"></div></span>';
+    })+'</div>';
+    if(v.venceu!==null)h+='<button id="nv">Jogar de novo</button>';
+    else if(minha)h+='<button id="ok"'+(sel?'':' disabled')+'>'+(sel?'Tirar '+sel.q+(sel.q>1?' palitos':' palito'):'Toque em um palito')+'</button><p>Saem o palito tocado e os da direita dele</p>';
+    app.innerHTML=h;
+    app.querySelectorAll('.toque').forEach(el=>el.onclick=()=>{
+      const f=+el.dataset.f;sel={f:f,q:v.filas[f]-el.dataset.i};v.erro='';tela();
+    });
+    const ok=document.getElementById('ok'),nv=document.getElementById('nv');
+    if(ok)ok.onclick=()=>{if(sel){ok.disabled=true;conn.send({t:'tirar',fila:sel.f,qtd:sel.q});}};
+    if(nv)nv.onclick=()=>conn.send({t:'nova'});
+  }
+}
+
+const q=new URLSearchParams(location.search).get('sala');
+if(q)celular(q.toUpperCase());else tv();
+</script>
+</body>
+</html>

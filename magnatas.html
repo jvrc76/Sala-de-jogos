@@ -183,6 +183,7 @@ function abrirSala(){
   app.innerHTML='Abrindo sala...';
   const peer=new Peer(PREFIXO+s.cod);
   peer.on('open',desenhar);
+  peer.on('open',()=>{if(window.parent!==window)parent.postMessage({sala:url},location.origin);});
   peer.on('error',e=>{
     if(e.type==='unavailable-id'){app.innerHTML='Reabrindo sala...';setTimeout(abrirSala,3000);}
     else app.innerHTML='Erro de conexão ('+esc(e.type)+'). Recarregue a página.';
@@ -263,6 +264,7 @@ function celular(cod){
     eu.nome=document.getElementById('n').value.trim()||'Jogador';
     gravar('eu',eu);this.disabled=true;conectar();
   };
+  if(window.parent!==window&&eu.nome)document.getElementById('e').click();
   function conectar(){
     const peer=new Peer();
     let caiu=false;

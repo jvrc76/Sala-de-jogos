@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Controle do Salão</title>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="rede.js"></script>
+<style>
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#160a0a;color:#fff;font-family:sans-serif;text-align:center;overflow:hidden}
+#barra{display:none;justify-content:space-between;padding:5px 8px;background:#000}
+#barra button{background:#ffffff22;color:#fff;border:0;border-radius:20px;padding:7px 14px;font-size:14px}
+#lista{flex:1;overflow-y:auto;padding:16px}
+#lista button{display:block;width:100%;margin:10px 0;padding:20px;border:0;border-radius:16px;color:#fff;font-size:22px;font-weight:bold}
+iframe{flex:1;border:0;width:100%;display:none}
+</style>
+</head>
+<body>
+<div id="barra"><button id="menu">🏠 Trocar de jogo</button><button id="zerar">🔄 Nova partida</button></div>
+<div id="lista"><h2>Procurando a TV...</h2></div>
+<iframe></iframe>
+<script>
+const $=s=>document.querySelector(s);
+const cod=(new URLSearchParams(location.search).get('c')||'').toUpperCase();
+const barra=$('#barra'),lista=$('#lista'),jogo=$('iframe');
+let conn=null,mostrando=null;
+function tela(v){
+  const dentro=!!v.aberto;
+  barra.style.display=dentro?'flex':'none';
+  jogo.style.display=dentro&&v.sala?'block':'none';
+  lista.style.display=dentro&&v.sala?'none':'block';
+  if(!dentro){
+    mostrando=null;jogo.removeAttribute('src');
+    lista.innerHTML='<h2>Escolha o jogo</h2>';
+    v.jogos.forEach(j=>{
+      const b=document.createElement('button');
+      b.textContent=j.i+' '+j.n;b.style.background=j.c;
+      b.onclick=()=>conn.send({t:'abrir',arq:j.arq});
+      lista.appendChild(b);
+    });
+  }else if(!v.sala){
+    lista.innerHTML='<h2>Abrindo na TV...</h2>';
+  }else if(v.sala!==mostrando){
+    mostrando=v.sala;
+    const u=new URL(v.sala);
+    jogo.src=u.pathname+u.search;   // sempre o próprio site
+  }
+}
+$('#menu').onclick=()=>conn.send({t:'menu'});
+$('#zerar').onclick=function(){
+  if(this.dataset.certeza){delete this.dataset.certeza;this.textContent='🔄 Nova partida';conn.send({t:'zerar'});}
+  else{this.dataset.certeza=1;this.textContent='Toque de novo para zerar';setTimeout(()=>{delete this.dataset.certeza;this.textContent='🔄 Nova partida';},3000);}
+};
+function conectar(){
+  const peer=new Peer();
+  let caiu=false;
+  const cair=()=>{if(caiu)return;caiu=true;peer.destroy();setTimeout(conectar,3000);};
+  peer.on('error',cair);
+  peer.on('open',()=>{
+    conn=peer.connect('salaojv-c-'+cod);
+    conn.on('open',()=>conn.send({t:'oi'}));
+    conn.on('data',tela);
+    conn.on('close',cair);
+  });
+}
+conectar();
+</script>
+</body>
+</html>

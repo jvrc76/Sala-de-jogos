@@ -32,12 +32,48 @@ input{font-size:18px;padding:12px;border-radius:30px;border:0;text-align:center}
 .jogo .c:last-of-type{margin-right:3px}
 .jogo div{font-size:12px;font-weight:bold;color:#ffd34d}
 .aviso{color:#ffd34d;min-height:20px;margin:4px}
+#toast{position:fixed;left:12px;right:12px;bottom:96px;z-index:50;display:none;background:#c62828;color:#fff;font-size:17px;font-weight:bold;padding:14px;border-radius:14px;box-shadow:0 6px 18px #000a}
+.pontos{margin:6px auto;border-collapse:collapse;font-size:15px;background:#0004;border-radius:12px}
+.pontos td,.pontos th{padding:4px 12px;text-align:right}
+.pontos td:first-child{text-align:left}
+.pontos tr.forte{font-weight:bold;color:#ffd34d}
 #mao{display:flex;flex-wrap:wrap;justify-content:center;padding:12px 4px 0 20px}
 #mao .c{margin:4px 0 4px -10px;width:52px;height:76px}
 .barra{position:sticky;bottom:0;padding:8px 0;background:#05281ae6}
 #qr{display:inline-block;background:#fff;padding:14px;border-radius:16px}
 p{margin:6px;opacity:.9}
 @media(min-width:700px){#app>.painel{display:inline-block;width:45%;vertical-align:top}}
+/* celular: tudo em uma tela, sem arrastar a página */
+body.cel{padding:0;min-height:0;height:100vh;height:100dvh;overflow:hidden}
+.cel #app{height:100%;box-sizing:border-box;padding:6px;display:flex;flex-direction:column;gap:5px}
+.cel .topo h3{margin:2px;font-size:18px}
+.cel .topo p{margin:0;font-size:13px}
+.cel .pilhas{flex:none;margin:0;justify-content:flex-start}
+.cel .pilha{margin:0 6px;font-size:11px}
+.cel .pilha p{margin:2px}
+.cel .pilha:last-child{flex:1;min-width:0;white-space:nowrap;overflow-x:auto;text-align:left}
+.cel .verso{width:34px;height:46px;border-width:2px}
+.cel .zona{flex:1 1 0;min-height:40px;overflow-y:auto;background:#0004;border:1px solid #fff2;border-radius:12px;padding:3px}
+.cel .zona.ativo{border-color:#ffd34d}
+.cel .zona h4{margin:2px;font-size:11px}
+.cel .zona p{margin:2px;font-size:12px}
+.cel .zona .c,.cel .pilha .c{width:32px;height:46px;margin:1px;border-radius:5px}
+.cel .zona .c b,.cel .pilha .c b{font-size:14px;top:2px;left:3px}
+.cel .zona .c i,.cel .pilha .c i{font-size:12px;top:17px;left:4px}
+.cel .zona .c em,.cel .pilha .c em{display:none}
+.cel .jogo{margin:2px;padding:2px 3px}
+.cel .jogo .c{margin-right:-11px}
+.cel .jogo .c:last-of-type{margin-right:1px}
+.cel .jogo div{font-size:10px}
+.cel #mao{flex:none;max-height:34vh;max-height:34dvh;overflow-y:auto;align-content:flex-start;padding:12px 4px 2px 14px}
+.cel #mao .c{width:46px;height:64px;margin:2px 0 2px -8px}
+.cel #mao .c b{font-size:17px}
+.cel #mao .c i{font-size:12px;top:21px}
+.cel #mao .c em{font-size:22px}
+.cel .barra{flex:none;position:static;padding:2px 0;background:none}
+.cel .barra button{font-size:16px;padding:10px 18px;margin:2px 4px}
+.cel .pontos{font-size:14px}
+.cel #toast{top:52px;bottom:auto}
 </style>
 </head>
 <body>
@@ -108,20 +144,45 @@ function novaRodada(g){
 }
 function temMorto(g,p){return !g.pegouMorto[p]&&g.mortos.length>0;}
 function pegarMorto(g,p){g.maos[p]=g.mortos.shift();g.pegouMorto[p]=true;}
+/* pontos na mesa agora, sem contar batida nem descontos */
+function naMesa(g,p){
+  const d={cartas:0,limpas:0,sujas:0};
+  for(const j of g.jogos[p]){
+    d.cartas+=j.cartas.reduce((s,x)=>s+pontoCarta(x),0);
+    if(canastra(j))d[j.limpa?'limpas':'sujas']++;
+  }
+  d.soma=d.cartas+d.limpas*200+d.sujas*100;
+  return d;
+}
 function encerrar(g,quemBateu){
-  const res=[0,1].map(p=>{
-    let t=0;
-    for(const j of g.jogos[p]){
-      t+=j.cartas.reduce((s,x)=>s+pontoCarta(x),0);
-      if(canastra(j))t+=j.limpa?200:100;
-    }
-    t-=g.maos[p].reduce((s,x)=>s+pontoCarta(x),0);
-    if(!g.pegouMorto[p])t-=100;
-    if(p===quemBateu)t+=100;
-    return t;
+  g.det=[0,1].map(p=>{
+    const d=naMesa(g,p);
+    d.batida=p===quemBateu?100:0;
+    d.mao=g.maos[p].reduce((s,x)=>s+pontoCarta(x),0);
+    d.morto=g.pegouMorto[p]?0:100;
+    d.rodada=d.soma+d.batida-d.mao-d.morto;
+    return d;
   });
+  const res=g.det.map(d=>d.rodada);
   g.total[0]+=res[0];g.total[1]+=res[1];
   g.fim=res;g.fase='fim';
+}
+/* explica em português por que um jogo não vale */
+function motivo(sel,alvo){
+  const curingas=c=>c.filter(x=>x.r===2).length;
+  if(alvo){
+    const nat=alvo.cartas.filter(x=>x.r!==2);
+    if(curingas(sel)&&!alvo.limpa)return 'Esse jogo já tem um curinga (2)';
+    if(nat.every(x=>x.r===nat[0].r))return 'Esse jogo é uma trinca: só entra '+RANKS[nat[0].r]+' ou um 2';
+    return 'Essas cartas não continuam essa sequência de '+NAIPES[nat[0].s];
+  }
+  if(sel.length<3)return 'Um jogo novo precisa de pelo menos 3 cartas';
+  const nat=sel.filter(x=>x.r!==2);
+  const mesmoNum=nat.every(x=>x.r===nat[0].r),mesmoNaipe=nat.every(x=>x.s===nat[0].s);
+  if(mesmoNum&&curingas(sel)>1)return 'Só pode um curinga (2) por jogo';
+  if(!mesmoNum&&!mesmoNaipe)return 'Precisa ser o mesmo número (trinca) ou o mesmo naipe (sequência)';
+  if(new Set(nat.map(x=>x.r)).size<nat.length)return 'Sequência não pode ter carta repetida';
+  return 'Falta carta no meio da sequência (um 2 só tapa um buraco)';
 }
 /* Aplica uma jogada. Retorna '' se deu certo, ou o motivo da recusa */
 function jogar(g,p,a){
@@ -130,9 +191,9 @@ function jogar(g,p,a){
   if(p!==g.vez)return 'Não é sua vez';
   const mao=g.maos[p];
   if(a.t==='monte'||a.t==='lixo'){
-    if(g.fase!=='comprar')return 'Você já comprou';
+    if(g.fase!=='comprar')return 'Você já comprou. Agora baixe ou descarte';
     if(a.t==='lixo'){
-      if(!g.lixo.length)return 'Lixo vazio';
+      if(!g.lixo.length)return 'O lixo está vazio';
       mao.push(...g.lixo);g.lixo=[];
     }else{
       if(!g.monte.length&&g.mortos.length)g.monte=g.mortos.shift();
@@ -141,16 +202,16 @@ function jogar(g,p,a){
     }
     g.fase='jogar';return '';
   }
-  if(g.fase!=='jogar')return 'Compre primeiro';
+  if(g.fase!=='jogar')return 'Primeiro compre do monte ou pegue o lixo';
   const sel=mao.filter(x=>(a.ids||[]).includes(x.i));
   const resto=mao.filter(x=>!sel.includes(x));
   if(a.t==='baixar'){
-    if(!sel.length)return 'Selecione cartas';
+    if(!sel.length)return 'Toque nas cartas da sua mão antes de baixar';
     const alvo=a.alvo==null?null:g.jogos[p][a.alvo];
     const r=validar(alvo?alvo.cartas.concat(sel):sel);
-    if(!r)return 'Jogo inválido';
+    if(!r)return motivo(sel,alvo);
     const temCanastra=r.cartas.length>=7||g.jogos[p].some(j=>j!==alvo&&canastra(j));
-    if(!temMorto(g,p)&&!temCanastra&&resto.length<2)return 'Precisa de uma canastra para bater';
+    if(!temMorto(g,p)&&!temCanastra&&resto.length<2)return 'Para bater precisa de uma canastra (7 cartas). Fique com pelo menos 2';
     if(alvo)g.jogos[p][a.alvo]=r;else g.jogos[p].push(r);
     g.maos[p]=resto;
     if(!resto.length){
@@ -160,8 +221,8 @@ function jogar(g,p,a){
     return '';
   }
   if(a.t==='descartar'){
-    if(sel.length!==1)return 'Selecione 1 carta para descartar';
-    if(!resto.length&&!temMorto(g,p)&&!g.jogos[p].some(canastra))return 'Precisa de uma canastra para bater';
+    if(sel.length!==1)return 'Para descartar, deixe só 1 carta marcada';
+    if(!resto.length&&!temMorto(g,p)&&!g.jogos[p].some(canastra))return 'Você não pode bater sem uma canastra (7 cartas)';
     g.lixo.push(sel[0]);g.maos[p]=resto;
     if(!resto.length){
       if(temMorto(g,p))pegarMorto(g,p);
@@ -219,6 +280,28 @@ const ler=k=>{try{return JSON.parse(localStorage.getItem(k));}catch(e){return nu
 const gravar=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}};
 const PREFIXO='salaojv-';
 
+let sumir;
+function avisar(texto){
+  let t=document.getElementById('toast');
+  if(!t){t=document.createElement('div');t.id='toast';document.body.appendChild(t);}
+  t.textContent='⚠️ '+texto;t.style.display='block';
+  clearTimeout(sumir);sumir=setTimeout(()=>t.style.display='none',4500);
+}
+/* conta da rodada: uma coluna por jogador */
+function conta(det,nomes,total){
+  if(!det)return '';
+  const linha=(rotulo,f,forte)=>'<tr'+(forte?' class="forte"':'')+'><td>'+rotulo+'</td>'+det.map((d,p)=>'<td>'+f(d,p)+'</td>').join('')+'</tr>';
+  return '<table class="pontos"><tr><th></th>'+nomes.map(n=>'<th>'+esc(n)+'</th>').join('')+'</tr>'
+    +linha('Cartas na mesa',d=>d.cartas)
+    +linha('Canastras limpas (200)',d=>d.limpas*200)
+    +linha('Canastras sujas (100)',d=>d.sujas*100)
+    +linha('Batida',d=>d.batida)
+    +linha('Cartas na mão',d=>'−'+d.mao)
+    +linha('Sem pegar o morto',d=>d.morto?'−'+d.morto:0)
+    +linha('Rodada',d=>d.rodada,true)
+    +linha('Total',(d,p)=>total[p],true)+'</table>';
+}
+
 /* ===== TV (anfitrião) ===== */
 function tv(){
   app.innerHTML='<h1>Salão de Jogos</h1><button id="b">Buraco</button><button disabled>Sueca (em breve)</button><button disabled>Sinuca (em breve)</button>';
@@ -232,6 +315,7 @@ function abrirSala(){
   app.innerHTML='Abrindo sala...';
   const peer=new Peer(PREFIXO+s.cod);
   peer.on('open',desenhar);
+  peer.on('open',()=>{if(window.parent!==window)parent.postMessage({sala:url},location.origin);});
   peer.on('error',e=>{
     if(e.type==='unavailable-id'){app.innerHTML='Reabrindo sala...';setTimeout(abrirSala,3000);}
     else app.innerHTML='Erro de conexão ('+esc(e.type)+'). Recarregue a página.';
@@ -266,7 +350,7 @@ function abrirSala(){
     if(!g)return {espera:true,eu:p,erro:erro};
     return {eu:p,nomes:s.jog.map(j=>j.nome),vez:g.vez,fase:g.fase,mao:g.maos[p],
       meus:g.jogos[p],dele:g.jogos[o],lixo:g.lixo,monte:g.monte.length,qtd:g.maos[o].length,
-      fim:g.fim,total:g.total,erro:erro};
+      fim:g.fim,total:g.total,det:g.det,mesaPts:[naMesa(g,p).soma,naMesa(g,o).soma],erro:erro};
   }
   function enviar(erro){
     gravar('sala',s);
@@ -288,8 +372,9 @@ function abrirSala(){
     }else{
       h+='<h2>'+(g.fim?'Fim da rodada':'Vez de '+esc(s.jog[g.vez].nome))+'</h2>';
       h+='<p>Sala '+s.cod+' | Mortos: '+g.mortos.length+'</p>'+pilhas(g.monte.length,g.lixo);
+      if(g.fim)h+=conta(g.det,s.jog.map(j=>j.nome),g.total);
       [0,1].forEach(p=>{
-        h+='<div class="painel'+(!g.fim&&g.vez===p?' ativo':'')+'"><h3>'+esc(s.jog[p].nome)+': '+g.total[p]+' pts ('+g.maos[p].length+' cartas)'+(g.fim?' | rodada: '+g.fim[p]:'')+'</h3>'+mesa(g.jogos[p])+'</div>';
+        h+='<div class="painel'+(!g.fim&&g.vez===p?' ativo':'')+'"><h3>'+esc(s.jog[p].nome)+': '+g.total[p]+' pts ('+g.maos[p].length+' cartas)'+(g.fim?'':' | na mesa: '+naMesa(g,p).soma)+'</h3>'+mesa(g.jogos[p])+'</div>';
       });
     }
     app.innerHTML=h;
@@ -302,6 +387,7 @@ function abrirSala(){
 function celular(cod){
   let eu=ler('eu')||{id:Math.random().toString(36).slice(2),nome:''};
   let conn,v=null,sel=[],esperando=false;
+  document.body.classList.add('cel');
   app.innerHTML='<h2>Sala '+esc(cod)+'</h2><input id="n" maxlength="12" placeholder="Seu nome" value="'+esc(eu.nome)+'"><br><button id="e">Entrar</button><p class="aviso" id="s"></p>';
   document.getElementById('e').onclick=function(){
     eu.nome=document.getElementById('n').value.trim()||'Jogador';
@@ -309,6 +395,7 @@ function celular(cod){
     this.disabled=true;
     conectar();
   };
+  if(window.parent!==window&&eu.nome)document.getElementById('e').click();
   function conectar(){
     const peer=new Peer();
     let caiu=false;
@@ -324,6 +411,7 @@ function celular(cod){
       conn.on('data',m=>{
         if(v&&m.mao&&!m.erro)sel=sel.filter(i=>m.mao.some(x=>x.i===i));
         v=m;desenhar();
+        if(m.erro&&m.mao)avisar(m.erro);
       });
       conn.on('close',cair);
     });
@@ -338,20 +426,30 @@ function celular(cod){
       if(esp)esp.onclick=()=>{esperando=true;desenhar();};
       return;
     }
-    const minha=v.vez===v.eu&&!v.fim;
+    const minha=v.vez===v.eu&&!v.fim,adv=v.nomes[1-v.eu],comprando=minha&&v.fase==='comprar';
     const ordem=v.mao.slice().sort((a,b)=>a.s-b.s||a.r-b.r);
-    let h='<h3>'+(v.fim?'Fim: você '+v.fim[v.eu]+' x '+v.fim[1-v.eu]:minha?'Sua vez: '+(v.fase==='comprar'?'compre':'baixe ou descarte'):'Vez de '+esc(v.nomes[v.vez]))+'</h3>';
-    h+='<p>Placar '+v.total[v.eu]+' x '+v.total[1-v.eu]+' | Adversário: '+v.qtd+' cartas</p><p class="aviso">'+esc(v.erro)+'</p>';
-    h+=pilhas(v.monte,v.lixo);
-    h+='<div class="painel"><h4>Jogos do adversário</h4>'+mesa(v.dele)+'</div>';
-    h+='<div class="painel'+(minha?' ativo':'')+'"><h4>Seus jogos (toque para completar)</h4>'+mesa(v.meus,true)+'</div>';
-    h+='<h4>Sua mão</h4><div id="mao">'+ordem.map(x=>carta(x,sel.includes(x.i)?'sel':'')).join('')+'</div>';
-    h+='<div class="barra">';
-    if(v.fim)h+='<button data-a="nova">Próxima rodada</button>';
-    else if(minha&&v.fase==='comprar')h+='<button data-a="monte">Comprar ('+v.monte+')</button><button data-a="lixo">Pegar lixo</button>';
-    else if(minha)h+='<button data-a="baixar">Baixar jogo</button><button data-a="descartar">Descartar</button>';
-    h+='</div>';
+    let h='<div class="topo"><h3>'+(v.fim?'Fim da rodada':minha?'Sua vez: '+(v.fase==='comprar'?'compre':'baixe ou descarte'):'Vez de '+esc(adv))+'</h3>'
+      +'<p>Placar '+v.total[v.eu]+' x '+v.total[1-v.eu]+(v.fim?'':' · Mesa '+v.mesaPts[0]+' x '+v.mesaPts[1]+' · '+esc(adv)+': '+v.qtd+' cartas')+'</p></div>';
+    if(v.fim){
+      h+='<div class="zona">'+conta(v.det&&[v.det[v.eu],v.det[1-v.eu]],['Você',adv],[v.total[v.eu],v.total[1-v.eu]])+'</div>';
+      h+='<div class="barra"><button data-a="nova">Próxima rodada</button></div>';
+    }else{
+      h+=pilhas(v.monte,v.lixo);
+      h+='<div class="zona"><h4>Jogos de '+esc(adv)+'</h4>'+mesa(v.dele)+'</div>';
+      h+='<div class="zona'+(minha?' ativo':'')+'"><h4>Seus jogos</h4>'+mesa(v.meus,true)+'</div>';
+      h+='<div id="mao">'+ordem.map(x=>carta(x,sel.includes(x.i)?'sel':'')).join('')+'</div>';
+      h+='<div class="barra">';
+      if(comprando)h+='<button data-a="monte">Comprar</button><button data-a="lixo">Pegar lixo</button>';
+      else if(minha)h+='<button data-a="baixar">Baixar jogo</button><button data-a="descartar">Descartar</button>';
+      else h+='<p>Aguarde '+esc(adv)+'...</p>';
+      h+='</div>';
+    }
     app.innerHTML=h;
+    const desce=app.querySelector('.pilha:last-child');
+    if(desce)desce.scrollLeft=desce.scrollWidth;
+    if(comprando){  // tocar no monte ou no lixo também compra
+      app.querySelectorAll('.pilha').forEach((el,k)=>el.onclick=()=>conn.send({t:k?'lixo':'monte',ids:[]}));
+    }
     app.querySelectorAll('#mao .c').forEach(el=>el.onclick=()=>{
       const i=+el.dataset.i;
       sel=sel.includes(i)?sel.filter(x=>x!==i):sel.concat(i);
@@ -360,6 +458,7 @@ function celular(cod){
     app.querySelectorAll('[data-a]').forEach(el=>el.onclick=()=>conn.send({t:el.dataset.a,ids:sel}));
     app.querySelectorAll('[data-alvo]').forEach(el=>el.onclick=()=>{
       if(sel.length)conn.send({t:'baixar',ids:sel,alvo:+el.dataset.alvo});
+      else avisar('Primeiro toque nas cartas da mão, depois no jogo');
     });
   }
 }

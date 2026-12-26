@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Salão de Jogos</title>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="rede.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <style>
 body{margin:0;min-height:100vh;background:radial-gradient(circle at 15% 40%,#5a1212,#120808 60%);color:#fff;font-family:sans-serif}
 nav{display:flex;justify-content:center;padding:2vh 0}
@@ -23,6 +26,9 @@ button:focus{outline:3px solid #fff}
 .capa:focus,.capa:hover{outline:0;border-color:#fff;transform:scale(1.07)}
 #aviso{text-align:center;color:#fc3;font-size:1.8vw;min-height:3vh}
 iframe{position:fixed;top:0;left:0;width:100%;height:100%;border:0;background:#0b5d3b}
+#controle{position:fixed;left:1.5vw;bottom:2vh;display:none;align-items:center;gap:1.2vw;font-size:1.5vw}
+#controle #qrc{background:#fff;padding:.6vw;border-radius:10px;line-height:0}
+#controle img,#controle canvas{width:17vh!important;height:17vh!important}
 </style>
 </head>
 <body>
@@ -32,12 +38,14 @@ iframe{position:fixed;top:0;left:0;width:100%;height:100%;border:0;background:#0
 <div id="fila"></div>
 </main>
 <div id="aviso"></div>
+<div id="controle"><div id="qrc"></div><div>📱 <b>Controle pelo celular</b><br>Leia o código para escolher os jogos</div></div>
 <script>
 /* Para lançar um jogo novo, preencha o campo arq com o nome do arquivo dele */
 const JOGOS=[
  {n:'Buraco',g:'Cartas',i:'🃏',q:'2',c:'#13945c',arq:'buraco.html',d:'A mesa na TV, as cartas no celular.'},
  {n:'Sueca',g:'Cartas',i:'♠️',q:'4',c:'#b02a2a',d:'Duas duplas e muito trunfo.'},
  {n:'Magnatas',g:'Tabuleiro',i:'🏙️',q:'2-4',c:'#b93a8c',arq:'magnatas.html',d:'Compre bairros, cobre aluguel e fique rico.'},
+ {n:'Nim',g:'Tabuleiro',i:'🥢',q:'2',c:'#a3701c',arq:'nim.html',d:'Tire palitos e não fique com o último.'},
  {n:'Sinuca',g:'Arcade',i:'🎱',q:'2',c:'#1d74a8',arq:'sinuca.html',d:'Mire pelo celular e encaçape.'},
  {n:'Pinball',g:'Arcade',i:'🕹️',q:'1-2',c:'#7b3cc4',d:'O celular vira as palhetas.'}
 ];
@@ -76,16 +84,20 @@ function listar(grupo){
 });
 $('#jogar').onclick=()=>{ultima=$('#jogar');escolher();};
 function abrir(arq){
+  const velho=$('iframe');
+  if(velho)velho.remove();
+  aberto=arq;sala=null;avisarCelulares();
   const f=document.createElement('iframe');
   f.src=arq;
   f.onload=()=>{const b=f.contentDocument.getElementById('b');if(b)b.click();f.focus();};
   document.body.appendChild(f);
-  history.pushState({},'');
+  if(!velho)history.pushState({},'');
 }
 /* botão Voltar do navegador fecha o jogo */
 window.onpopstate=()=>{
   const f=$('iframe');
   if(f){f.remove();if(ultima)ultima.focus();}
+  aberto=null;sala=null;avisarCelulares();
 };
 /* setas do controle ou teclado */
 document.addEventListener('keydown',e=>{
@@ -98,6 +110,42 @@ document.addEventListener('keydown',e=>{
 });
 listar('Início');
 $('.capa').focus();
+
+/* ===== controle pelo celular ===== */
+let aberto=null,sala=null;
+const celulares=[];
+const SALVOS={'buraco.html':'sala','magnatas.html':'magnatas'};
+function estado(){
+  return {jogos:JOGOS.filter(j=>j.arq).map(j=>({n:j.n,i:j.i,c:j.c,arq:j.arq})),aberto:aberto,sala:sala};
+}
+function avisarCelulares(){celulares.forEach(c=>{if(c.open)c.send(estado());});}
+window.addEventListener('message',e=>{
+  if(e.origin===location.origin&&e.data&&e.data.sala&&aberto){sala=e.data.sala;avisarCelulares();}
+});
+function ligarControle(){
+  let cod=null;
+  try{cod=localStorage.getItem('controle');}catch(e){}
+  if(!cod){cod=Math.random().toString(36).slice(2,8).toUpperCase();try{localStorage.setItem('controle',cod);}catch(e){}}
+  const peer=new Peer('salaojv-c-'+cod);
+  peer.on('open',()=>{
+    $('#qrc').innerHTML='';
+    new QRCode($('#qrc'),{text:new URL('controle.html?c='+cod,location.href).href,width:256,height:256});
+    $('#controle').style.display='flex';
+  });
+  peer.on('connection',c=>{
+    celulares.push(c);
+    c.on('data',m=>{
+      if(m.t==='abrir'&&JOGOS.some(j=>j.arq===m.arq))abrir(m.arq);
+      else if(m.t==='menu'){if($('iframe'))history.back();}
+      else if(m.t==='zerar'&&aberto){
+        const arq=aberto;
+        try{localStorage.removeItem(SALVOS[arq]);}catch(e){}
+        abrir(arq);
+      }else c.send(estado());
+    });
+  });
+}
+if(window.Peer&&window.QRCode)ligarControle();
 </script>
 </body>
 </html>
