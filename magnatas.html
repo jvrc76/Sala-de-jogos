@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Magnatas</title>
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="rede.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <style>
 body{margin:0;padding:8px;background:#0f1b2d;color:#fff;font-family:sans-serif;text-align:center}
@@ -229,7 +230,7 @@ function abrirSala(){
       h+='<p>'+g.log.map(esc).join('<br>')+'</p>'+sair+'</div></div>';
       app.innerHTML=h;
     }
-    document.getElementById('x').onclick=()=>{if(confirm('Encerrar o jogo?')){localStorage.removeItem('magnatas');location.reload();}};
+    document.getElementById('x').onclick=function(){if(this.dataset.certeza){localStorage.removeItem('magnatas');location.reload();}else{this.dataset.certeza=1;this.textContent='Aperte de novo para encerrar';}};
   }
 }
 

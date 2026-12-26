@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Salão de Jogos</title>
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="rede.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <style>
 body{margin:0;min-height:100vh;padding:10px;box-sizing:border-box;background:radial-gradient(circle at 50% 30%,#1c8a57,#0a4a2e 60%,#05281a);color:#fff;font-family:sans-serif;text-align:center}
@@ -244,7 +245,7 @@ function abrirSala(){
     }
     app.innerHTML=h;
     if(!g)new QRCode(document.getElementById('qr'),{text:url,width:220,height:220});
-    document.getElementById('x').onclick=()=>{if(confirm('Encerrar e zerar o placar?')){localStorage.removeItem('sala');location.reload();}};
+    document.getElementById('x').onclick=function(){if(this.dataset.certeza){localStorage.removeItem('sala');location.reload();}else{this.dataset.certeza=1;this.textContent='Aperte de novo para encerrar';}};
   }
 }
 
