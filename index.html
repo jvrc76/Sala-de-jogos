@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Salão de Jogos</title>
+<style>
+body{margin:0;min-height:100vh;background:radial-gradient(circle at 15% 40%,#5a1212,#120808 60%);color:#fff;font-family:sans-serif}
+nav{display:flex;justify-content:center;padding:2vh 0}
+nav button{background:none;border:0;border-radius:30px;color:#ccc;font-size:2vw;padding:.6vw 1.6vw;cursor:pointer}
+nav button.on{background:#fff2;color:#fff}
+main{display:flex;align-items:center;height:66vh}
+#destaque{flex:0 0 30%;padding:0 3%;text-align:center}
+#destaque h1{font-size:3.6vw;margin:0 0 1vw;color:#ffd34d;text-shadow:0 4px 0 #7a2b8f}
+#destaque p{font-size:1.6vw;line-height:1.5}
+#jogar{border:0;border-radius:30px;padding:1vw 2.4vw;font-size:1.7vw;font-weight:bold;cursor:pointer}
+#fila{flex:1;display:flex;overflow-x:auto;padding:4vh 2vw}
+.capa{flex:0 0 17vw;height:54vh;display:flex;flex-direction:column;justify-content:space-between;align-items:center;margin-right:1.2vw;padding:2vh .5vw;border:4px solid transparent;border-radius:14px;color:#fff;cursor:pointer;transition:transform .2s}
+.capa i{font-style:normal;font-size:8vw;margin-top:4vh;filter:drop-shadow(0 8px 6px #0008)}
+.capa b{font-size:2vw;text-transform:uppercase;text-shadow:0 3px 0 #0007}
+.capa span{background:#0009;border-radius:6px;padding:.3vw .8vw;font-size:1.2vw}
+button:focus{outline:3px solid #fff}
+.capa:focus,.capa:hover{outline:0;border-color:#fff;transform:scale(1.07)}
+#aviso{text-align:center;color:#fc3;font-size:1.8vw;min-height:3vh}
+iframe{position:fixed;top:0;left:0;width:100%;height:100%;border:0;background:#0b5d3b}
+</style>
+</head>
+<body>
+<nav></nav>
+<main>
+<div id="destaque"><h1></h1><p></p><button id="jogar"></button></div>
+<div id="fila"></div>
+</main>
+<div id="aviso"></div>
+<script>
+/* Para lançar um jogo novo, preencha o campo arq com o nome do arquivo dele */
+const JOGOS=[
+ {n:'Buraco',g:'Cartas',i:'🃏',q:'2',c:'#13945c',arq:'buraco.html',d:'A mesa na TV, as cartas no celular.'},
+ {n:'Sueca',g:'Cartas',i:'♠️',q:'4',c:'#b02a2a',d:'Duas duplas e muito trunfo.'},
+ {n:'Magnatas',g:'Tabuleiro',i:'🏙️',q:'2-4',c:'#b93a8c',arq:'magnatas.html',d:'Compre bairros, cobre aluguel e fique rico.'},
+ {n:'Sinuca',g:'Arcade',i:'🎱',q:'2',c:'#1d74a8',arq:'sinuca.html',d:'Mire pelo celular e encaçape.'},
+ {n:'Pinball',g:'Arcade',i:'🕹️',q:'1-2',c:'#7b3cc4',d:'O celular vira as palhetas.'}
+];
+const $=s=>document.querySelector(s);
+let atual=JOGOS[0],ultima=null;
+function destacar(j){
+  atual=j;
+  $('#destaque h1').textContent=j.n;
+  $('#destaque p').textContent=j.d;
+  $('#jogar').textContent=j.arq?'▶ Jogar':'Em breve';
+}
+function escolher(){
+  if(atual.arq)abrir(atual.arq);
+  else{$('#aviso').textContent=atual.n+' em breve';setTimeout(()=>$('#aviso').textContent='',2000);}
+}
+function listar(grupo){
+  $('#fila').innerHTML='';
+  const lista=JOGOS.filter(j=>grupo==='Início'||j.g===grupo);
+  lista.forEach(j=>{
+    const b=document.createElement('button');
+    b.className='capa';
+    b.style.background='linear-gradient(160deg,'+j.c+',#1a0d1f)';
+    b.style.backgroundOrigin='border-box';
+    b.innerHTML='<i>'+j.i+'</i><b>'+j.n+'</b><span>👥 '+j.q+' jogadores</span>';
+    b.onfocus=b.onmouseenter=()=>destacar(j);
+    b.onclick=()=>{destacar(j);ultima=b;escolher();};
+    $('#fila').appendChild(b);
+  });
+  destacar(lista[0]);
+  document.querySelectorAll('nav button').forEach(b=>b.className=b.textContent===grupo?'on':'');
+}
+['Início','Cartas','Tabuleiro','Arcade'].forEach(g=>{
+  const b=document.createElement('button');b.textContent=g;
+  b.onclick=()=>listar(g);
+  $('nav').appendChild(b);
+});
+$('#jogar').onclick=()=>{ultima=$('#jogar');escolher();};
+function abrir(arq){
+  const f=document.createElement('iframe');
+  f.src=arq;
+  f.onload=()=>{const b=f.contentDocument.getElementById('b');if(b)b.click();f.focus();};
+  document.body.appendChild(f);
+  history.pushState({},'');
+}
+/* botão Voltar do navegador fecha o jogo */
+window.onpopstate=()=>{
+  const f=$('iframe');
+  if(f){f.remove();if(ultima)ultima.focus();}
+};
+/* setas do controle ou teclado */
+document.addEventListener('keydown',e=>{
+  const passo={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key];
+  if(!passo)return;
+  const c=[...document.querySelectorAll('button')];
+  const k=c.indexOf(document.activeElement);
+  c[(k+passo+c.length)%c.length].focus();
+  e.preventDefault();
+});
+listar('Início');
+$('.capa').focus();
+</script>
+</body>
+</html>

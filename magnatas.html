@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Magnatas</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<style>
+body{margin:0;padding:8px;background:#0f1b2d;color:#fff;font-family:sans-serif;text-align:center}
+button{font-size:17px;font-weight:bold;padding:11px 18px;margin:4px;border:0;border-radius:30px;background:#f5c01e;color:#222}
+input{font-size:18px;padding:12px;border-radius:30px;border:0;text-align:center}
+#tab{display:grid;grid-template-columns:repeat(7,1fr);grid-template-rows:repeat(7,13vh);gap:3px;max-width:1200px;margin:auto}
+.casa{background:#f4efe2;color:#222;border-radius:6px;font-size:1.3vw;overflow:hidden;border:3px solid transparent}
+.faixa{height:1.4vh}
+.meio{grid-column:2/7;grid-row:2/7;background:#17304f;border-radius:12px;padding:8px;font-size:1.6vw;overflow:hidden}
+.peao{display:inline-block;width:1.6vw;height:1.6vw;border-radius:50%;border:2px solid #fff;margin:1px}
+.card{background:#fff1;border-radius:14px;padding:10px;margin:8px}
+#qr{display:inline-block;background:#fff;padding:14px;border-radius:12px}
+h1,h2,h3{margin:6px}
+</style>
+</head>
+<body>
+<div id="app">Carregando...</div>
+<script>
+/* ===== TABULEIRO (troque nomes e preços à vontade) ===== */
+const P=(n,preco,g)=>({t:'p',n:n,preco:preco,g:g});
+const E=(t,n)=>({t:t,n:n});
+const CASAS=[
+ E('inicio','Largada'),P('Madureira',60,0),P('Méier',70,0),E('sorte','Sorte'),P('Bangu',100,1),P('Campo Grande',110,1),
+ E('livre','Praia'),P('Tijuca',140,2),P('Vila Isabel',150,2),E('imposto','Conta de luz'),P('Centro',180,3),P('Lapa',190,3),
+ E('preso','Engarrafamento'),P('Flamengo',220,4),P('Botafogo',230,4),E('sorte','Sorte'),P('Barra',260,5),P('Recreio',270,5),
+ E('premio','13º salário'),P('Copacabana',300,6),P('Urca',320,6),E('sorte','Sorte'),P('Ipanema',360,7),P('Leblon',400,7)
+];
+const CORES=['#8d5a34','#7ec8e3','#e0569b','#f08a24','#d93636','#f2d12c','#1f9e55','#2449b8'];
+const PEOES=['#e53935','#1e88e5','#43a047','#fb8c00'];
+const SORTE=[
+ {d:'Vendeu fotos na praia: receba $120',v:120},{d:'Multa de trânsito: pague $80',v:-80},
+ {d:'Restituição do imposto: receba $90',v:90},{d:'O celular quebrou: pague $100',v:-100},
+ {d:'Avance 3 casas',anda:3},{d:'Volte para a Largada e receba $200',largada:1},
+ {d:'Seu aniversário: cada um te paga $50',cada:50}
+];
+const MAXNIVEL=3,RODADAS=20;
+
+/* ===== REGRAS ===== */
+function novoJogo(nomes){
+  return {jog:nomes.map(n=>({nome:n,din:1500,pos:0,fora:false,preso:false})),dono:{},nivel:{},vez:0,fase:'rolar',rodada:1,dados:null,log:[],venceu:null};
+}
+const diz=(g,t)=>{g.log.unshift(t);g.log.length=Math.min(g.log.length,5);};
+const grupoCompleto=(g,p,i)=>CASAS.every((c,k)=>c.g!==CASAS[i].g||g.dono[k]===p);
+function aluguel(g,i){
+  const p=g.dono[i],nv=g.nivel[i]||0,base=Math.round(CASAS[i].preco*.2);
+  if(nv)return base*[0,3,6,10][nv];
+  return grupoCompleto(g,p,i)?base*2:base;
+}
+const custoObra=i=>Math.round(CASAS[i].preco*.5);
+const patrimonio=(g,p)=>g.jog[p].din+Object.keys(g.dono).filter(i=>g.dono[i]===p).reduce((s,i)=>s+CASAS[i].preco+(g.nivel[i]||0)*custoObra(i),0);
+/* cobra um valor; vende obras e imóveis pela metade se faltar dinheiro */
+function pagar(g,p,valor,para){
+  const j=g.jog[p];
+  const meus=()=>Object.keys(g.dono).filter(i=>g.dono[i]===p).map(Number);
+  while(j.din<valor){
+    const obra=meus().find(i=>g.nivel[i]);
+    if(obra!==undefined){g.nivel[obra]--;j.din+=Math.round(custoObra(obra)/2);continue;}
+    const im=meus()[0];
+    if(im===undefined)break;
+    delete g.dono[im];j.din+=Math.round(CASAS[im].preco/2);diz(g,j.nome+' vendeu '+CASAS[im].n);
+  }
+  const pago=Math.min(j.din,valor);
+  j.din-=pago;
+  if(para!==undefined)g.jog[para].din+=pago;
+  if(pago<valor){
+    j.fora=true;meus().forEach(i=>{delete g.dono[i];delete g.nivel[i];});
+    diz(g,j.nome+' faliu!');
+    const vivos=g.jog.map((x,i)=>i).filter(i=>!g.jog[i].fora);
+    if(vivos.length===1){g.venceu=vivos[0];g.fase='acabou';}
+  }
+}
+function andar(g,p,n){
+  const j=g.jog[p],novo=j.pos+n;
+  if(novo>=CASAS.length){j.din+=200;diz(g,j.nome+' passou na Largada: +$200');}
+  j.pos=novo%CASAS.length;
+}
+function cair(g,p){
+  const j=g.jog[p],i=j.pos,c=CASAS[i];
+  g.fase='fim';
+  if(c.t==='p'){
+    if(g.dono[i]===undefined)g.fase='comprar';
+    else if(g.dono[i]!==p){
+      const v=aluguel(g,i);
+      diz(g,j.nome+' paga $'+v+' a '+g.jog[g.dono[i]].nome);
+      pagar(g,p,v,g.dono[i]);
+    }
+  }else if(c.t==='imposto'){diz(g,j.nome+' pagou $150 de luz');pagar(g,p,150);}
+  else if(c.t==='premio'){j.din+=100;diz(g,j.nome+' recebeu $100');}
+  else if(c.t==='preso'){j.preso=true;diz(g,j.nome+' ficou no trânsito e perde a próxima vez');}
+  else if(c.t==='sorte'){
+    const s=SORTE[Math.floor(Math.random()*SORTE.length)];
+    diz(g,j.nome+': '+s.d);
+    if(s.v>0)j.din+=s.v;
+    if(s.v<0)pagar(g,p,-s.v);
+    if(s.largada){j.pos=0;j.din+=200;}
+    if(s.cada)g.jog.forEach((o,k)=>{if(k!==p&&!o.fora&&g.venceu===null)pagar(g,k,s.cada,p);});
+    if(s.anda){andar(g,p,s.anda);cair(g,p);}
+  }
+}
+function passarVez(g){
+  for(;;){
+    g.vez=(g.vez+1)%g.jog.length;
+    if(g.vez===0)g.rodada++;
+    if(g.rodada>RODADAS){
+      const vivos=g.jog.map((x,i)=>i).filter(i=>!g.jog[i].fora);
+      g.venceu=vivos.sort((a,b)=>patrimonio(g,b)-patrimonio(g,a))[0];g.fase='acabou';return;
+    }
+    const j=g.jog[g.vez];
+    if(j.fora)continue;
+    if(j.preso){j.preso=false;continue;}
+    g.fase='rolar';return;
+  }
+}
+/* Aplica uma jogada. Retorna '' se deu certo, ou o motivo da recusa */
+function jogar(g,p,a){
+  if(g.fase==='acabou')return 'Jogo encerrado';
+  if(p!==g.vez)return 'Não é sua vez';
+  const j=g.jog[p];
+  if(a.t==='rolar'){
+    if(g.fase!=='rolar')return 'Você já rolou';
+    g.dados=[1+Math.floor(Math.random()*6),1+Math.floor(Math.random()*6)];
+    andar(g,p,g.dados[0]+g.dados[1]);cair(g,p);
+    if(j.fora&&g.fase!=='acabou')passarVez(g);
+    return '';
+  }
+  if(a.t==='comprar'){
+    const c=CASAS[j.pos];
+    if(g.fase!=='comprar')return 'Nada para comprar';
+    if(j.din<c.preco)return 'Dinheiro insuficiente';
+    j.din-=c.preco;g.dono[j.pos]=p;g.fase='fim';diz(g,j.nome+' comprou '+c.n);return '';
+  }
+  if(a.t==='obra'){
+    const i=a.i;
+    if(g.fase==='comprar')return 'Decida a compra primeiro';
+    if(g.dono[i]!==p||!grupoCompleto(g,p,i))return 'Precisa ter os dois bairros da cor';
+    if((g.nivel[i]||0)>=MAXNIVEL)return 'Já está no máximo';
+    if(j.din<custoObra(i))return 'Dinheiro insuficiente';
+    j.din-=custoObra(i);g.nivel[i]=(g.nivel[i]||0)+1;diz(g,j.nome+' melhorou '+CASAS[i].n);return '';
+  }
+  if(a.t==='encerrar'){
+    if(g.fase==='rolar')return 'Role os dados primeiro';
+    passarVez(g);return '';
+  }
+  return 'Jogada desconhecida';
+}
+
+/* ===== TELAS ===== */
+const app=document.getElementById('app');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const ler=k=>{try{return JSON.parse(localStorage.getItem(k));}catch(e){return null;}};
+const gravar=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}};
+const PREFIXO='salaojv-a-';
+const peao=p=>'<span class="peao" style="background:'+PEOES[p]+'"></span>';
+/* posição de cada casa na borda de uma grade 7x7 */
+const lugar=i=>i<=6?[7,7-i]:i<=12?[13-i,1]:i<=18?[1,i-11]:[i-17,7];
+
+function tv(){
+  app.innerHTML='<h1>Magnatas</h1><button id="b">Abrir sala</button>';
+  const b=document.getElementById('b');b.onclick=abrirSala;b.focus();
+}
+function abrirSala(){
+  let s=ler('magnatas');
+  if(!s)s={cod:Math.random().toString(36).slice(2,6).toUpperCase(),jog:[],g:null};
+  const conns=[];
+  const url=location.href.split('?')[0]+'?sala='+s.cod;
+  app.innerHTML='Abrindo sala...';
+  const peer=new Peer(PREFIXO+s.cod);
+  peer.on('open',desenhar);
+  peer.on('error',e=>{
+    if(e.type==='unavailable-id'){app.innerHTML='Reabrindo sala...';setTimeout(abrirSala,3000);}
+    else app.innerHTML='Erro de conexão ('+esc(e.type)+'). Recarregue a página.';
+    peer.destroy();
+  });
+  peer.on('disconnected',()=>{if(!peer.destroyed)peer.reconnect();});
+  peer.on('connection',c=>{
+    let p=-1;
+    c.on('data',m=>{
+      if(m.t==='entrar'){
+        p=s.jog.findIndex(j=>j.id===m.id);
+        if(p<0){
+          if(s.g||s.jog.length>=4){c.send({erro:'Sala cheia ou jogo já começou'});return;}
+          p=s.jog.push({id:m.id,nome:String(m.nome).slice(0,12)})-1;
+        }
+        conns[p]=c;enviar();
+      }else if(p<0)return;
+      else if(m.t==='comecar'){
+        if(!s.g&&p===0&&s.jog.length>=2){s.g=novoJogo(s.jog.map(j=>j.nome));enviar();}
+      }else if(m.t==='nova'){
+        if(s.g&&s.g.fase==='acabou'){s.g=novoJogo(s.jog.map(j=>j.nome));enviar();}
+      }else if(s.g){
+        const erro=jogar(s.g,p,m);
+        if(erro)c.send(visao(p,erro));else enviar();
+      }
+    });
+  });
+  function visao(p,erro){
+    return {eu:p,n:s.jog.length,g:s.g,erro:erro||''};
+  }
+  function enviar(){
+    gravar('magnatas',s);
+    conns.forEach((c,p)=>{if(c&&c.open)c.send(visao(p));});
+    desenhar();
+  }
+  function desenhar(){
+    const g=s.g;
+    const sair='<button id="x">Encerrar sala</button>';
+    if(!g){
+      app.innerHTML='<h1>Magnatas</h1><div id="qr"></div><p>'+esc(url)+'</p><h3>'+(s.jog.map((j,p)=>peao(p)+esc(j.nome)).join(' ')||'Aguardando jogadores (2 a 4)...')+'</h3>'+sair;
+      new QRCode(document.getElementById('qr'),{text:url,width:220,height:220});
+    }else{
+      let h='<div id="tab">';
+      CASAS.forEach((c,i)=>{
+        const l=lugar(i),d=g.dono[i];
+        h+='<div class="casa" style="grid-row:'+l[0]+';grid-column:'+l[1]+(d!==undefined?';border-color:'+PEOES[d]:'')+'">';
+        if(c.t==='p')h+='<div class="faixa" style="background:'+CORES[c.g]+'"></div>';
+        h+='<b>'+c.n+'</b><div>'+(c.t==='p'?'$'+c.preco+' '+'★'.repeat(g.nivel[i]||0):'')+'</div>';
+        h+=g.jog.map((j,p)=>!j.fora&&j.pos===i?peao(p):'').join('')+'</div>';
+      });
+      h+='<div class="meio"><h2>'+(g.fase==='acabou'?'🏆 '+esc(g.jog[g.venceu].nome)+' venceu!':'Vez de '+esc(g.jog[g.vez].nome))+'</h2>';
+      h+='<p>Rodada '+Math.min(g.rodada,RODADAS)+'/'+RODADAS+(g.dados?' | Dados: '+g.dados[0]+' + '+g.dados[1]:'')+'</p>';
+      h+=g.jog.map((j,p)=>'<div>'+peao(p)+esc(j.nome)+': '+(j.fora?'faliu':'$'+j.din)+'</div>').join('');
+      h+='<p>'+g.log.map(esc).join('<br>')+'</p>'+sair+'</div></div>';
+      app.innerHTML=h;
+    }
+    document.getElementById('x').onclick=()=>{if(confirm('Encerrar o jogo?')){localStorage.removeItem('magnatas');location.reload();}};
+  }
+}
+
+function celular(cod){
+  const eu=ler('eu')||{id:Math.random().toString(36).slice(2),nome:''};
+  let conn,v=null;
+  app.innerHTML='<h2>Sala '+esc(cod)+'</h2><input id="n" maxlength="12" placeholder="Seu nome" value="'+esc(eu.nome)+'"><br><button id="e">Entrar</button>';
+  document.getElementById('e').onclick=function(){
+    eu.nome=document.getElementById('n').value.trim()||'Jogador';
+    gravar('eu',eu);this.disabled=true;conectar();
+  };
+  function conectar(){
+    const peer=new Peer();
+    let caiu=false;
+    const cair_=()=>{
+      if(caiu)return;caiu=true;
+      app.innerHTML='<p>Reconectando...</p>';
+      peer.destroy();setTimeout(conectar,3000);
+    };
+    peer.on('error',cair_);
+    peer.on('open',()=>{
+      conn=peer.connect(PREFIXO+cod,{reliable:true});
+      conn.on('open',()=>conn.send({t:'entrar',id:eu.id,nome:eu.nome}));
+      conn.on('data',m=>{v=m;tela();});
+      conn.on('close',cair_);
+    });
+  }
+  function tela(){
+    const g=v.g;
+    let h='';
+    if(!g){
+      h='<h2>'+esc(v.erro||'Você entrou! Jogadores: '+v.n)+'</h2>';
+      if(v.eu===0&&v.n>=2)h+='<button data-a="comecar">Começar</button>';
+    }else{
+      const p=v.eu,j=g.jog[p],c=CASAS[j.pos],minha=g.vez===p&&g.fase!=='acabou';
+      h='<h2>'+peao(p)+' $'+j.din+'</h2>';
+      h+='<h3>'+(g.fase==='acabou'?(g.venceu===p?'🏆 Você venceu!':esc(g.jog[g.venceu].nome)+' venceu'):j.fora?'Você faliu':minha?'Sua vez!':'Vez de '+esc(g.jog[g.vez].nome))+'</h3>';
+      h+='<p>Você está em <b>'+c.n+'</b></p><p>'+esc(v.erro||g.log[0]||'')+'</p>';
+      if(g.fase==='acabou')h+='<button data-a="nova">Jogar de novo</button>';
+      else if(minha&&g.fase==='rolar')h+='<button data-a="rolar">🎲 Rolar dados</button>';
+      else if(minha&&g.fase==='comprar')h+='<button data-a="comprar">Comprar por $'+c.preco+'</button><button data-a="encerrar">Passar</button>';
+      else if(minha)h+='<button data-a="encerrar">Encerrar vez</button>';
+      h+='<div class="card"><h3>Seus bairros</h3>';
+      const meus=CASAS.map((x,i)=>i).filter(i=>g.dono[i]===p);
+      h+=meus.map(i=>'<div style="border-left:8px solid '+CORES[CASAS[i].g]+';margin:6px">'+CASAS[i].n+' '+'★'.repeat(g.nivel[i]||0)+' | aluguel $'+aluguel(g,i)
+        +(minha&&g.fase!=='comprar'&&grupoCompleto(g,p,i)&&(g.nivel[i]||0)<MAXNIVEL?' <button data-a="obra" data-i="'+i+'">Melhorar $'+custoObra(i)+'</button>':'')+'</div>').join('')||'<p>Nenhum ainda</p>';
+      h+='</div>';
+    }
+    app.innerHTML=h;
+    app.querySelectorAll('[data-a]').forEach(el=>el.onclick=()=>{el.disabled=true;conn.send({t:el.dataset.a,i:+el.dataset.i});});
+  }
+}
+
+const sala=new URLSearchParams(location.search).get('sala');
+if(sala)celular(sala.toUpperCase());else tv();
+</script>
+</body>
+</html>

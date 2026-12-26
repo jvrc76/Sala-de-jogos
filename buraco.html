@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Salão de Jogos</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<style>
+body{margin:0;min-height:100vh;padding:10px;box-sizing:border-box;background:radial-gradient(circle at 50% 30%,#1c8a57,#0a4a2e 60%,#05281a);color:#fff;font-family:sans-serif;text-align:center}
+h1,h2,h3{margin:8px;text-shadow:0 2px 4px #0008}
+h4{margin:10px 0 4px;font-size:13px;letter-spacing:2px;text-transform:uppercase;opacity:.7}
+button{font-size:18px;font-weight:bold;padding:12px 20px;margin:4px;border:0;border-radius:30px;background:linear-gradient(#ffe27a,#f0b400);color:#3a2a00;box-shadow:0 4px 0 #8a6500}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 #8a6500}
+button:disabled{opacity:.4}
+button:focus{outline:4px solid #fff}
+input{font-size:18px;padding:12px;border-radius:30px;border:0;text-align:center}
+.c{display:inline-block;position:relative;width:48px;height:70px;margin:3px;border-radius:7px;background:linear-gradient(135deg,#fff,#e8e8ee);color:#16161d;box-shadow:0 3px 6px #0007;vertical-align:middle;transition:transform .15s}
+.c b{position:absolute;top:3px;left:5px;font-size:18px;line-height:1}
+.c i{position:absolute;top:22px;left:6px;font-style:normal;font-size:13px}
+.c em{position:absolute;right:4px;bottom:1px;font-style:normal;font-size:30px}
+.v{color:#d0142c}
+.sel{transform:translateY(-12px);box-shadow:0 0 0 3px #ffd34d,0 10px 14px #0008}
+.verso{width:48px;height:70px;margin:3px auto;border:4px solid #fff;border-radius:7px;background:repeating-linear-gradient(45deg,#8e1b2e 0 6px,#b5293f 6px 12px);box-sizing:border-box;box-shadow:3px 3px 0 #ddd,6px 6px 0 #999,8px 8px 10px #0008}
+.pilhas{display:flex;justify-content:center;align-items:flex-start;margin:6px}
+.pilha{margin:0 14px;font-size:14px}
+.painel{background:#0004;border:1px solid #fff2;border-radius:16px;padding:8px;margin:8px}
+.ativo{border-color:#ffd34d;box-shadow:0 0 18px #ffd34d88}
+.jogo{display:inline-block;background:#0003;border-radius:10px;padding:4px 6px;margin:4px}
+.jogo .c{margin-right:-18px}
+.jogo .c:last-of-type{margin-right:3px}
+.jogo div{font-size:12px;font-weight:bold;color:#ffd34d}
+.aviso{color:#ffd34d;min-height:20px;margin:4px}
+#mao{display:flex;flex-wrap:wrap;justify-content:center;padding:12px 4px 0 20px}
+#mao .c{margin:4px 0 4px -10px;width:52px;height:76px}
+.barra{position:sticky;bottom:0;padding:8px 0;background:#05281ae6}
+#qr{display:inline-block;background:#fff;padding:14px;border-radius:16px}
+p{margin:6px;opacity:.9}
+@media(min-width:700px){#app>.painel{display:inline-block;width:45%;vertical-align:top}}
+</style>
+</head>
+<body>
+<div id="app">Carregando...</div>
+<script>
+/* ===== REGRAS ===== */
+const NAIPES=['♠','♥','♦','♣'];
+const RANKS=['','A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+function baralho(){
+  let d=[],i=0;
+  for(let n=0;n<2;n++)for(let s=0;s<4;s++)for(let r=1;r<=13;r++)d.push({i:i++,r:r,s:s});
+  for(let k=d.length-1;k>0;k--){const j=Math.floor(Math.random()*(k+1));[d[k],d[j]]=[d[j],d[k]];}
+  return d;
+}
+/* Retorna {limpa, cartas ordenadas} ou null se o jogo for inválido */
+function validar(c){
+  if(c.length<3)return null;
+  return trinca(c)||sequencia(c);
+}
+function trinca(c){
+  const nat=c.filter(x=>x.r!==2),cor=c.filter(x=>x.r===2);
+  if(nat.length<2||cor.length>1||!nat.every(x=>x.r===nat[0].r))return null;
+  return {limpa:cor.length===0,cartas:nat.concat(cor)};
+}
+function sequencia(c){
+  if(c.length>14)return null;
+  let melhor=null;
+  const opcoes=[null].concat(c.filter(x=>x.r===2));
+  for(const coringa of opcoes){
+    const nat=c.filter(x=>x!==coringa);
+    if(!nat.every(x=>x.s===nat[0].s))continue;
+    const ases=nat.filter(x=>x.r===1);
+    if(ases.length>2)continue;
+    for(let m=0;m<(1<<ases.length);m++){
+      const v=nat.map(x=>({x:x,v:x.r===1&&(m>>ases.indexOf(x)&1)?14:x.r}));
+      v.sort((a,b)=>a.v-b.v);
+      if(v.some((a,k)=>k&&a.v===v[k-1].v))continue;
+      const buracos=v[v.length-1].v-v[0].v+1-v.length;
+      if(buracos>(coringa?1:0))continue;
+      const cartas=v.map(a=>a.x);
+      if(coringa){
+        if(buracos===1){
+          const k=v.findIndex((a,n)=>n&&a.v-v[n-1].v===2);
+          cartas.splice(k,0,coringa);
+        }else if(v[v.length-1].v<14)cartas.push(coringa);
+        else cartas.unshift(coringa);
+      }
+      const r={limpa:!coringa,cartas:cartas};
+      if(!melhor||(r.limpa&&!melhor.limpa))melhor=r;
+    }
+  }
+  return melhor;
+}
+const pontoCarta=x=>x.r===1?15:(x.r===2||x.r>=8)?10:5;
+const canastra=j=>j.cartas.length>=7;
+function novaRodada(g){
+  const d=baralho();
+  g.maos=[d.splice(0,11),d.splice(0,11)];
+  g.mortos=[d.splice(0,11),d.splice(0,11)];
+  g.lixo=d.splice(0,1);
+  g.monte=d;
+  g.jogos=[[],[]];
+  g.pegouMorto=[false,false];
+  g.fase='comprar';
+  g.vez=g.inicio;
+  g.inicio=1-g.inicio;
+  g.fim=null;
+}
+function temMorto(g,p){return !g.pegouMorto[p]&&g.mortos.length>0;}
+function pegarMorto(g,p){g.maos[p]=g.mortos.shift();g.pegouMorto[p]=true;}
+function encerrar(g,quemBateu){
+  const res=[0,1].map(p=>{
+    let t=0;
+    for(const j of g.jogos[p]){
+      t+=j.cartas.reduce((s,x)=>s+pontoCarta(x),0);
+      if(canastra(j))t+=j.limpa?200:100;
+    }
+    t-=g.maos[p].reduce((s,x)=>s+pontoCarta(x),0);
+    if(!g.pegouMorto[p])t-=100;
+    if(p===quemBateu)t+=100;
+    return t;
+  });
+  g.total[0]+=res[0];g.total[1]+=res[1];
+  g.fim=res;g.fase='fim';
+}
+/* Aplica uma jogada. Retorna '' se deu certo, ou o motivo da recusa */
+function jogar(g,p,a){
+  if(a.t==='nova'){if(g.fase!=='fim')return 'A rodada não acabou';novaRodada(g);return '';}
+  if(g.fase==='fim')return 'Rodada encerrada';
+  if(p!==g.vez)return 'Não é sua vez';
+  const mao=g.maos[p];
+  if(a.t==='monte'||a.t==='lixo'){
+    if(g.fase!=='comprar')return 'Você já comprou';
+    if(a.t==='lixo'){
+      if(!g.lixo.length)return 'Lixo vazio';
+      mao.push(...g.lixo);g.lixo=[];
+    }else{
+      if(!g.monte.length&&g.mortos.length)g.monte=g.mortos.shift();
+      if(!g.monte.length){encerrar(g,-1);return '';}
+      mao.push(g.monte.pop());
+    }
+    g.fase='jogar';return '';
+  }
+  if(g.fase!=='jogar')return 'Compre primeiro';
+  const sel=mao.filter(x=>(a.ids||[]).includes(x.i));
+  const resto=mao.filter(x=>!sel.includes(x));
+  if(a.t==='baixar'){
+    if(!sel.length)return 'Selecione cartas';
+    const alvo=a.alvo==null?null:g.jogos[p][a.alvo];
+    const r=validar(alvo?alvo.cartas.concat(sel):sel);
+    if(!r)return 'Jogo inválido';
+    const temCanastra=r.cartas.length>=7||g.jogos[p].some(j=>j!==alvo&&canastra(j));
+    if(!temMorto(g,p)&&!temCanastra&&resto.length<2)return 'Precisa de uma canastra para bater';
+    if(alvo)g.jogos[p][a.alvo]=r;else g.jogos[p].push(r);
+    g.maos[p]=resto;
+    if(!resto.length){
+      if(temMorto(g,p))pegarMorto(g,p);
+      else encerrar(g,p);
+    }
+    return '';
+  }
+  if(a.t==='descartar'){
+    if(sel.length!==1)return 'Selecione 1 carta para descartar';
+    if(!resto.length&&!temMorto(g,p)&&!g.jogos[p].some(canastra))return 'Precisa de uma canastra para bater';
+    g.lixo.push(sel[0]);g.maos[p]=resto;
+    if(!resto.length){
+      if(temMorto(g,p))pegarMorto(g,p);
+      else{encerrar(g,p);return '';}
+    }
+    g.vez=1-p;g.fase='comprar';return '';
+  }
+  return 'Jogada desconhecida';
+}
+
+/* ===== TELAS ===== */
+const app=document.getElementById('app');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const carta=(x,extra)=>'<span class="c '+(x.s===1||x.s===2?'v ':'')+(extra||'')+'" data-i="'+x.i+'"><b>'+RANKS[x.r]+'</b><i>'+NAIPES[x.s]+'</i><em>'+NAIPES[x.s]+'</em></span>';
+const pilhas=(monte,lixo)=>'<div class="pilhas"><div class="pilha"><div class="verso"></div><p>Monte: '+monte+'</p></div><div class="pilha">'+(lixo.map(x=>carta(x)).join('')||'<p>vazio</p>')+'<p>Lixo</p></div></div>';
+const mesa=(jogos,clicavel)=>jogos.map((j,k)=>'<div class="jogo"'+(clicavel?' data-alvo="'+k+'"':'')+'>'+j.cartas.map(x=>carta(x)).join('')+(canastra(j)?'<div>Canastra '+(j.limpa?'limpa':'suja')+'</div>':'')+'</div>').join('')||'<p>Nenhum jogo baixado</p>';
+const ler=k=>{try{return JSON.parse(localStorage.getItem(k));}catch(e){return null;}};
+const gravar=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}};
+const PREFIXO='salaojv-';
+
+/* ===== TV (anfitrião) ===== */
+function tv(){
+  app.innerHTML='<h1>Salão de Jogos</h1><button id="b">Buraco</button><button disabled>Sueca (em breve)</button><button disabled>Sinuca (em breve)</button>';
+  const b=document.getElementById('b');b.onclick=abrirSala;b.focus();
+}
+function abrirSala(){
+  let s=ler('sala');
+  if(!s)s={cod:Math.random().toString(36).slice(2,6).toUpperCase(),jog:[],g:null};
+  const conns=[null,null];
+  const url=location.href.split('?')[0]+'?sala='+s.cod;
+  app.innerHTML='Abrindo sala...';
+  const peer=new Peer(PREFIXO+s.cod);
+  peer.on('open',desenhar);
+  peer.on('error',e=>{
+    if(e.type==='unavailable-id'){app.innerHTML='Reabrindo sala...';setTimeout(abrirSala,3000);}
+    else app.innerHTML='Erro de conexão ('+esc(e.type)+'). Recarregue a página.';
+    peer.destroy();
+  });
+  peer.on('disconnected',()=>{if(!peer.destroyed)peer.reconnect();});
+  peer.on('connection',c=>{
+    let p=-1;
+    c.on('data',m=>{
+      if(m.t==='entrar'){
+        p=s.jog.findIndex(j=>j.id===m.id);
+        if(p<0){
+          if(s.jog.length>=2){c.send({erro:'Sala cheia'});return;}
+          p=s.jog.push({id:m.id,nome:String(m.nome).slice(0,12)})-1;
+        }
+        conns[p]=c;
+        if(s.jog.length===2&&!s.g){s.g={total:[0,0],inicio:0};novaRodada(s.g);}
+        enviar('');
+      }else if(p>=0&&s.g){
+        const erro=jogar(s.g,p,m);
+        if(erro)c.send(visao(p,erro));else enviar('');
+      }
+    });
+  });
+  function visao(p,erro){
+    const g=s.g,o=1-p;
+    if(!g)return {espera:true,erro:erro};
+    return {eu:p,nomes:s.jog.map(j=>j.nome),vez:g.vez,fase:g.fase,mao:g.maos[p],
+      meus:g.jogos[p],dele:g.jogos[o],lixo:g.lixo,monte:g.monte.length,qtd:g.maos[o].length,
+      fim:g.fim,total:g.total,erro:erro};
+  }
+  function enviar(erro){
+    gravar('sala',s);
+    conns.forEach((c,p)=>{if(c&&c.open)c.send(visao(p,erro));});
+    desenhar();
+  }
+  function desenhar(){
+    const g=s.g;
+    let h='<button id="x">Encerrar sala</button>';
+    if(!g){
+      h+='<h2>Sala '+s.cod+'</h2><div id="qr"></div><p>'+esc(url)+'</p><p>Jogadores: '+(s.jog.map(j=>esc(j.nome)).join(', ')||'aguardando...')+'</p>';
+    }else{
+      h+='<h2>'+(g.fim?'Fim da rodada':'Vez de '+esc(s.jog[g.vez].nome))+'</h2>';
+      h+='<p>Sala '+s.cod+' | Mortos: '+g.mortos.length+'</p>'+pilhas(g.monte.length,g.lixo);
+      [0,1].forEach(p=>{
+        h+='<div class="painel'+(!g.fim&&g.vez===p?' ativo':'')+'"><h3>'+esc(s.jog[p].nome)+': '+g.total[p]+' pts ('+g.maos[p].length+' cartas)'+(g.fim?' | rodada: '+g.fim[p]:'')+'</h3>'+mesa(g.jogos[p])+'</div>';
+      });
+    }
+    app.innerHTML=h;
+    if(!g)new QRCode(document.getElementById('qr'),{text:url,width:220,height:220});
+    document.getElementById('x').onclick=()=>{if(confirm('Encerrar e zerar o placar?')){localStorage.removeItem('sala');location.reload();}};
+  }
+}
+
+/* ===== CELULAR ===== */
+function celular(cod){
+  let eu=ler('eu')||{id:Math.random().toString(36).slice(2),nome:''};
+  let conn,v=null,sel=[];
+  app.innerHTML='<h2>Sala '+esc(cod)+'</h2><input id="n" maxlength="12" placeholder="Seu nome" value="'+esc(eu.nome)+'"><br><button id="e">Entrar</button><p class="aviso" id="s"></p>';
+  document.getElementById('e').onclick=function(){
+    eu.nome=document.getElementById('n').value.trim()||'Jogador';
+    gravar('eu',eu);
+    this.disabled=true;
+    conectar();
+  };
+  function conectar(){
+    const peer=new Peer();
+    let caiu=false;
+    const cair=()=>{
+      if(caiu)return;caiu=true;
+      app.innerHTML='<p>Reconectando...</p>';
+      peer.destroy();setTimeout(conectar,3000);
+    };
+    peer.on('error',cair);
+    peer.on('open',()=>{
+      conn=peer.connect(PREFIXO+cod,{reliable:true});
+      conn.on('open',()=>conn.send({t:'entrar',id:eu.id,nome:eu.nome}));
+      conn.on('data',m=>{
+        if(v&&m.mao&&!m.erro)sel=sel.filter(i=>m.mao.some(x=>x.i===i));
+        v=m;desenhar();
+      });
+      conn.on('close',cair);
+    });
+  }
+  function desenhar(){
+    if(v.espera||!v.mao){app.innerHTML='<h2>'+esc(v.erro||'Aguardando o outro jogador...')+'</h2>';return;}
+    const minha=v.vez===v.eu&&!v.fim;
+    const ordem=v.mao.slice().sort((a,b)=>a.s-b.s||a.r-b.r);
+    let h='<h3>'+(v.fim?'Fim: você '+v.fim[v.eu]+' x '+v.fim[1-v.eu]:minha?'Sua vez: '+(v.fase==='comprar'?'compre':'baixe ou descarte'):'Vez de '+esc(v.nomes[v.vez]))+'</h3>';
+    h+='<p>Placar '+v.total[v.eu]+' x '+v.total[1-v.eu]+' | Adversário: '+v.qtd+' cartas</p><p class="aviso">'+esc(v.erro)+'</p>';
+    h+=pilhas(v.monte,v.lixo);
+    h+='<div class="painel"><h4>Jogos do adversário</h4>'+mesa(v.dele)+'</div>';
+    h+='<div class="painel'+(minha?' ativo':'')+'"><h4>Seus jogos (toque para completar)</h4>'+mesa(v.meus,true)+'</div>';
+    h+='<h4>Sua mão</h4><div id="mao">'+ordem.map(x=>carta(x,sel.includes(x.i)?'sel':'')).join('')+'</div>';
+    h+='<div class="barra">';
+    if(v.fim)h+='<button data-a="nova">Próxima rodada</button>';
+    else if(minha&&v.fase==='comprar')h+='<button data-a="monte">Comprar ('+v.monte+')</button><button data-a="lixo">Pegar lixo</button>';
+    else if(minha)h+='<button data-a="baixar">Baixar jogo</button><button data-a="descartar">Descartar</button>';
+    h+='</div>';
+    app.innerHTML=h;
+    app.querySelectorAll('#mao .c').forEach(el=>el.onclick=()=>{
+      const i=+el.dataset.i;
+      sel=sel.includes(i)?sel.filter(x=>x!==i):sel.concat(i);
+      desenhar();
+    });
+    app.querySelectorAll('[data-a]').forEach(el=>el.onclick=()=>conn.send({t:el.dataset.a,ids:sel}));
+    app.querySelectorAll('[data-alvo]').forEach(el=>el.onclick=()=>{
+      if(sel.length)conn.send({t:'baixar',ids:sel,alvo:+el.dataset.alvo});
+    });
+  }
+}
+
+const sala=new URLSearchParams(location.search).get('sala');
+if(sala)celular(sala.toUpperCase());else tv();
+</script>
+</body>
+</html>
