@@ -101,6 +101,39 @@ function fimDaTacada(g){
   g.msg=falta?'Falta: '+falta:acertou?'Joga de novo!':'';
 }
 
+/* ===== ROBÔ: testa tacadas numa cópia da mesa e escolhe a melhor ===== */
+function robo(g){
+  const p=g.vez,meu=g.grupo[p],w=g.bolas[0];
+  const so8=meu!==null&&restam(g,meu)===0;
+  const alvos=g.bolas.filter(b=>b.n&&!b.fora&&(so8?b.n===8:b.n!==8&&(!meu||tipo(b.n)===meu)));
+  const cand=[];
+  for(const b of alvos)for(const c of CACAPAS){
+    const d=Math.hypot(c[0]-b.x,c[1]-b.y),gx=b.x-(c[0]-b.x)/d*2*R,gy=b.y-(c[1]-b.y)/d*2*R;
+    const e=Math.hypot(gx-w.x,gy-w.y);
+    const corte=((gx-w.x)*(c[0]-b.x)+(gy-w.y)*(c[1]-b.y))/(e*d||1);
+    if(corte>.25)cand.push({a:Math.atan2(gy-w.y,gx-w.x),nota:corte*1000/(200+d+e),d:d+e});
+  }
+  cand.sort((x,y)=>y.nota-x.nota);
+  const tiros=[];
+  for(const t of cand.slice(0,10))for(const extra of [18,40])tiros.push({a:t.a,f:Math.min(100,extra+t.d*.07)});
+  for(const b of alvos)tiros.push({a:Math.atan2(b.y-w.y,b.x-w.x),f:45});
+  let melhor=tiros[0],nota=-1e9;
+  for(const t of tiros){
+    const h=JSON.parse(JSON.stringify(g));
+    tacada(h,t.a,t.f);
+    for(let i=0;i<1500&&h.andando;i++)passo(h);
+    let n=0;
+    if(h.venceu!==null)n=h.venceu===p?1000:-1000;
+    else{
+      if(h.msg.startsWith('Falta'))n-=100;
+      if(h.vez===p)n+=50;
+      if(meu)n+=(restam(g,meu)-restam(h,meu))*20;
+    }
+    if(n>nota){nota=n;melhor=t;}
+  }
+  return {a:melhor.a+(Math.random()-.5)*.03,f:melhor.f};  // erra um pouco, como gente
+}
+
 /* ===== DESENHO ===== */
 function desenhar(cv,g,mira){
   const x=cv.getContext('2d');
@@ -166,7 +199,9 @@ function sala(){
         conns[p]=c;
         if(g)enviar();
         else if(jog.length===2)comecar();
-        else{document.getElementById('quem').textContent=jog[0].nome+' entrou. Falta 1.';c.send({espera:true});}
+        else{document.getElementById('quem').textContent=jog[0].nome+' entrou. Falta 1.';c.send({espera:true,eu:p});}
+      }else if(m.t==='bot'){
+        if(p===0&&!g&&jog.length===1){jog.push({id:'bot',nome:'Robô',bot:true});comecar();}
       }else if(g&&m.t==='nova'&&g.venceu!==null){
         g=novoJogo();enviar();
       }else if(g&&p===g.vez&&!g.andando&&g.venceu===null&&isFinite(m.a)&&isFinite(m.f)){
@@ -190,6 +225,15 @@ function sala(){
       if(c&&c.open)c.send({eu:p,g:{bolas:g.bolas,vez:g.vez,andando:g.andando,venceu:g.venceu,msg:g.msg,grupo:g.grupo},nomes:jog.map(j=>j.nome)});
     });
     desenhar(cv,g,mira);
+    vezDoRobo();
+  }
+  let pensando=null;
+  function vezDoRobo(){
+    if(pensando||g.andando||g.venceu!==null||!jog[g.vez].bot)return;
+    pensando=setTimeout(()=>{
+      mira=robo(g);desenhar(cv,g,mira);
+      pensando=setTimeout(()=>{pensando=null;tacada(g,mira.a,mira.f);enviar();},900);
+    },700);
   }
   /* passo fixo: mesma velocidade mesmo em aparelho lento */
   function laco(t){
@@ -203,7 +247,7 @@ function sala(){
 
 function celular(cod){
   const eu=ler('eu')||{id:Math.random().toString(36).slice(2),nome:''};
-  let conn,v=null,a=0,f=50,cv;
+  let conn,v=null,a=0,f=50,cv,esperando=false;
   app.innerHTML='<h2>Sala '+esc(cod)+'</h2><input id="n" maxlength="12" placeholder="Seu nome" value="'+esc(eu.nome)+'"><br><button id="e">Entrar</button>';
   document.getElementById('e').onclick=function(){
     eu.nome=document.getElementById('n').value.trim()||'Jogador';
@@ -231,7 +275,15 @@ function celular(cod){
     if(minha())conn.send({t:'mira',a:a,f:f});
   }
   function tela(){
-    if(!v.g){app.innerHTML='<h2>'+esc(v.erro||'Aguardando o outro jogador...')+'</h2>';return;}
+    if(!v.g){
+      if(v.erro||v.eu!==0){app.innerHTML='<h2>'+esc(v.erro||'Aguardando o outro jogador...')+'</h2>';return;}
+      app.innerHTML=(esperando?'<h2>Aguardando o outro jogador...</h2>':'<h2>Você entrou!</h2>')
+        +'<button id="robo">🤖 Jogar contra o robô</button>'+(esperando?'':'<br><button id="esp">⏳ Esperar outro jogador</button>');
+      document.getElementById('robo').onclick=function(){this.disabled=true;conn.send({t:'bot'});};
+      const esp=document.getElementById('esp');
+      if(esp)esp.onclick=()=>{esperando=true;tela();};
+      return;
+    }
     const g=v.g,grupo=g.grupo[v.eu];
     let h='<h2>'+(g.venceu!==null?(g.venceu===v.eu?'🏆 Você venceu!':'Você perdeu'):g.andando?'Bolas rolando...':g.vez===v.eu?'Sua vez!':'Vez de '+esc(v.nomes[g.vez]))+'</h2>';
     h+='<p>'+(grupo?'Suas bolas: '+grupo:'Mesa aberta')+(g.msg?' | '+esc(g.msg):'')+'</p>'+MESA;

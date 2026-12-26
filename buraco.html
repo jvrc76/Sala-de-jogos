@@ -172,6 +172,43 @@ function jogar(g,p,a){
   return 'Jogada desconhecida';
 }
 
+/* ===== ROBÔ: devolve a próxima jogada dele ===== */
+function robo(g,p){
+  const mao=g.maos[p];
+  const serve=a=>jogar(JSON.parse(JSON.stringify(g)),p,a)==='';  // testa numa cópia
+  const sobra=(x,j)=>validar(j.cartas.concat(x));
+  if(g.fase==='comprar'){
+    const util=g.lixo.some(x=>x.r!==2&&(g.jogos[p].some(j=>sobra(x,j))||
+      mao.some((a,i)=>mao.slice(i+1).some(b=>{const r=validar([x,a,b]);return r&&r.limpa;}))));
+    return {t:util&&g.lixo.length<=8?'lixo':'monte'};
+  }
+  // 1) completa jogos já baixados, sem sujar canastra à toa
+  for(const x of mao)for(let k=0;k<g.jogos[p].length;k++){
+    const j=g.jogos[p][k],r=sobra(x,j);
+    if(!r||(j.limpa&&!r.limpa&&!(j.cartas.length<7&&r.cartas.length>=7)))continue;
+    const a={t:'baixar',ids:[x.i],alvo:k};
+    if(serve(a))return a;
+  }
+  // 2) baixa um jogo novo (com curinga só se estiver com a mão cheia)
+  for(const sujo of [false,true]){
+    if(sujo&&mao.length<=12)break;
+    for(let i=0;i<mao.length;i++)for(let j=i+1;j<mao.length;j++)for(let k=j+1;k<mao.length;k++){
+      const c=[mao[i],mao[j],mao[k]],r=validar(c);
+      if(!r||(!sujo&&!r.limpa))continue;
+      const a={t:'baixar',ids:c.map(x=>x.i)};
+      if(serve(a))return a;
+    }
+  }
+  // 3) descarta a carta menos útil
+  const valor=x=>(x.r===2?100:0)+mao.filter(y=>y!==x&&(y.r===x.r||(y.s===x.s&&Math.abs(y.r-x.r)<=2))).length*3
+    +(g.jogos[1-p].some(j=>sobra(x,j))?4:0)-pontoCarta(x)/20;
+  for(const x of mao.slice().sort((a,b)=>valor(a)-valor(b))){
+    const a={t:'descartar',ids:[x.i]};
+    if(serve(a))return a;
+  }
+  return {t:'descartar',ids:[mao[0].i]};
+}
+
 /* ===== TELAS ===== */
 const app=document.getElementById('app');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -213,6 +250,11 @@ function abrirSala(){
         conns[p]=c;
         if(s.jog.length===2&&!s.g){s.g={total:[0,0],inicio:0};novaRodada(s.g);}
         enviar('');
+      }else if(m.t==='bot'){
+        if(p===0&&!s.g&&s.jog.length===1){
+          s.jog.push({id:'bot',nome:'Robô',bot:true});
+          s.g={total:[0,0],inicio:0};novaRodada(s.g);enviar('');
+        }
       }else if(p>=0&&s.g){
         const erro=jogar(s.g,p,m);
         if(erro)c.send(visao(p,erro));else enviar('');
@@ -221,7 +263,7 @@ function abrirSala(){
   });
   function visao(p,erro){
     const g=s.g,o=1-p;
-    if(!g)return {espera:true,erro:erro};
+    if(!g)return {espera:true,eu:p,erro:erro};
     return {eu:p,nomes:s.jog.map(j=>j.nome),vez:g.vez,fase:g.fase,mao:g.maos[p],
       meus:g.jogos[p],dele:g.jogos[o],lixo:g.lixo,monte:g.monte.length,qtd:g.maos[o].length,
       fim:g.fim,total:g.total,erro:erro};
@@ -230,6 +272,13 @@ function abrirSala(){
     gravar('sala',s);
     conns.forEach((c,p)=>{if(c&&c.open)c.send(visao(p,erro));});
     desenhar();
+    vezDoRobo();
+  }
+  let pensando=null;
+  function vezDoRobo(){
+    const g=s.g;
+    if(pensando||!g||g.fim||!s.jog[g.vez].bot)return;
+    pensando=setTimeout(()=>{pensando=null;jogar(g,g.vez,robo(g,g.vez));enviar('');},1100);
   }
   function desenhar(){
     const g=s.g;
@@ -252,7 +301,7 @@ function abrirSala(){
 /* ===== CELULAR ===== */
 function celular(cod){
   let eu=ler('eu')||{id:Math.random().toString(36).slice(2),nome:''};
-  let conn,v=null,sel=[];
+  let conn,v=null,sel=[],esperando=false;
   app.innerHTML='<h2>Sala '+esc(cod)+'</h2><input id="n" maxlength="12" placeholder="Seu nome" value="'+esc(eu.nome)+'"><br><button id="e">Entrar</button><p class="aviso" id="s"></p>';
   document.getElementById('e').onclick=function(){
     eu.nome=document.getElementById('n').value.trim()||'Jogador';
@@ -280,7 +329,15 @@ function celular(cod){
     });
   }
   function desenhar(){
-    if(v.espera||!v.mao){app.innerHTML='<h2>'+esc(v.erro||'Aguardando o outro jogador...')+'</h2>';return;}
+    if(v.espera||!v.mao){
+      if(v.erro||v.eu!==0){app.innerHTML='<h2>'+esc(v.erro||'Aguardando o outro jogador...')+'</h2>';return;}
+      app.innerHTML=(esperando?'<h2>Aguardando o outro jogador...</h2>':'<h2>Você entrou!</h2>')
+        +'<button id="robo">🤖 Jogar contra o robô</button>'+(esperando?'':'<br><button id="esp">⏳ Esperar outro jogador</button>');
+      document.getElementById('robo').onclick=function(){this.disabled=true;conn.send({t:'bot'});};
+      const esp=document.getElementById('esp');
+      if(esp)esp.onclick=()=>{esperando=true;desenhar();};
+      return;
+    }
     const minha=v.vez===v.eu&&!v.fim;
     const ordem=v.mao.slice().sort((a,b)=>a.s-b.s||a.r-b.r);
     let h='<h3>'+(v.fim?'Fim: você '+v.fim[v.eu]+' x '+v.fim[1-v.eu]:minha?'Sua vez: '+(v.fase==='comprar'?'compre':'baixe ou descarte'):'Vez de '+esc(v.nomes[v.vez]))+'</h3>';

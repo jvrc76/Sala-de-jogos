@@ -152,6 +152,15 @@ function jogar(g,p,a){
   return 'Jogada desconhecida';
 }
 
+/* ===== ROBÔ: compra se sobrar uma reserva, melhora se estiver folgado ===== */
+function robo(g,p){
+  const j=g.jog[p];
+  if(g.fase==='rolar')return {t:'rolar'};
+  if(g.fase==='comprar')return {t:j.din-CASAS[j.pos].preco>=150?'comprar':'encerrar'};
+  const i=CASAS.map((c,k)=>k).find(k=>g.dono[k]===p&&grupoCompleto(g,p,k)&&(g.nivel[k]||0)<MAXNIVEL&&j.din-custoObra(k)>=300);
+  return i===undefined?{t:'encerrar'}:{t:'obra',i:i};
+}
+
 /* ===== TELAS ===== */
 const app=document.getElementById('app');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -191,7 +200,12 @@ function abrirSala(){
         }
         conns[p]=c;enviar();
       }else if(p<0)return;
-      else if(m.t==='comecar'){
+      else if(m.t==='bot'){
+        if(!s.g&&p===0&&s.jog.length<4){
+          const n=s.jog.filter(j=>j.bot).length+1;
+          s.jog.push({id:'bot'+n,nome:'Robô '+n,bot:true});enviar();
+        }
+      }else if(m.t==='comecar'){
         if(!s.g&&p===0&&s.jog.length>=2){s.g=novoJogo(s.jog.map(j=>j.nome));enviar();}
       }else if(m.t==='nova'){
         if(s.g&&s.g.fase==='acabou'){s.g=novoJogo(s.jog.map(j=>j.nome));enviar();}
@@ -208,6 +222,13 @@ function abrirSala(){
     gravar('magnatas',s);
     conns.forEach((c,p)=>{if(c&&c.open)c.send(visao(p));});
     desenhar();
+    vezDoRobo();
+  }
+  let pensando=null;
+  function vezDoRobo(){
+    const g=s.g;
+    if(pensando||!g||g.fase==='acabou'||!s.jog[g.vez].bot)return;
+    pensando=setTimeout(()=>{pensando=null;jogar(g,g.vez,robo(g,g.vez));enviar();},1200);
   }
   function desenhar(){
     const g=s.g;
@@ -263,7 +284,11 @@ function celular(cod){
     let h='';
     if(!g){
       h='<h2>'+esc(v.erro||'Você entrou! Jogadores: '+v.n)+'</h2>';
-      if(v.eu===0&&v.n>=2)h+='<button data-a="comecar">Começar</button>';
+      if(v.eu===0){
+        if(v.n<4)h+='<button data-a="bot">🤖 '+(v.n<2?'Jogar contra robô':'Mais um robô')+'</button><br>';
+        if(v.n>=2)h+='<button data-a="comecar">Começar</button>';
+        else h+='<p>Ou espere: outros jogadores entram pelo QR code.</p>';
+      }
     }else{
       const p=v.eu,j=g.jog[p],c=CASAS[j.pos],minha=g.vez===p&&g.fase!=='acabou';
       h='<h2>'+peao(p)+' $'+j.din+'</h2>';
