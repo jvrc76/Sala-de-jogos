@@ -34,6 +34,7 @@
       this.dono = dono; this.open = false; this.eu = sorteio()+sorteio(); this.visto = Date.now();
       const meu = base(alvo) + '/c/' + this.eu;
       this.destino = base(alvo) + '/h';
+      this.sala = alvo.split('-').pop();
       status(falha || 'Conectando à internet…');
       this.redes = SERVIDORES.map(url => {
         const m = ligar(url);
@@ -49,8 +50,9 @@
         const agora = Date.now();
         if(!this.open){
           if(agora - this.inicio > 15000){
-            const net = this.redes.some(m => m.connected);
-            status(falha = net ? 'A TV não respondeu. Confira se a sala está aberta. Tentando de novo…' : 'Sem acesso ao servidor. Confira a internet. Tentando de novo…');
+            const n = this.redes.filter(m => m.connected).length, net = n > 0;
+            const info = ' (sala ' + this.sala + ', celular em ' + n + ' de ' + this.redes.length + ' servidores)';
+            status(falha = (net ? 'A TV não respondeu. Confira se o código na TV é o mesmo.' : 'Sem acesso ao servidor. Confira a internet.') + info);
             this.dono.emit('error', {type: net ? 'peer-unavailable' : 'network'});
           }else this.redes.forEach(m => m.connected && this.publicar(m,'oi'));
         }else if(agora - this.visto > 20000){ this.cair(); }
@@ -111,6 +113,19 @@
         m.on('error', () => {});
         return m;
       });
+      const selo = document.createElement('div');
+      selo.id = 'rede-tv';
+      selo.style.cssText = 'position:fixed;right:6px;bottom:4px;z-index:98;padding:3px 8px;border-radius:8px;background:rgba(0,0,0,.6);color:#fff;font:12px sans-serif;pointer-events:none';
+      document.body.appendChild(selo);
+      this.selo = selo;
+      const mostrar = () => {
+        const n = this.redes.filter(m => m.connected).length;
+        selo.textContent = (n ? '🟢' : '🔴') + ' sala ' + id.split('-').pop() + ' · ' + n + ' de ' + this.redes.length + ' servidores';
+      };
+      mostrar();
+      this.vigia = setInterval(mostrar, 2000);
+      this.voltou = () => { if(!document.hidden) this.redes.forEach(m => m.connected || m.reconnect()); };
+      document.addEventListener('visibilitychange', this.voltou);
       this.prazo = setTimeout(() => { if(!aberto) this.emit('error', {type:'network'}); }, 15000);
       this.limpeza = setInterval(() => {
         for(const k in clientes) if(Date.now() - clientes[k].visto > 90000){ clientes[k].open = false; delete clientes[k]; }
@@ -119,7 +134,9 @@
     connect(alvo){ const c = new Conexao(this, alvo); this.filhos.push(c); return c; }
     reconnect(){}
     destroy(){
-      this.destroyed = true; clearTimeout(this.prazo); clearInterval(this.limpeza);
+      this.destroyed = true; clearTimeout(this.prazo); clearInterval(this.limpeza); clearInterval(this.vigia);
+      if(this.selo) this.selo.remove();
+      if(this.voltou) document.removeEventListener('visibilitychange', this.voltou);
       this.filhos.forEach(c => c.fechar()); this.redes.forEach(m => m.end(true));
     }
   }
